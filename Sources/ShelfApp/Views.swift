@@ -15,6 +15,7 @@ struct MainView: View {
                 if model.copying { NewCopyView().id(model.copySource?.id ?? "folder") }
                 else if !model.searchText.isEmpty { SearchResultsView() }
                 else if model.sidebar == .duplicates { DuplicatesView() }
+                else if model.sidebar == .browse { BrowseView() }
                 else { ShelfGrid() }
                 if !model.jobs.isEmpty {
                     Divider()
@@ -81,8 +82,11 @@ struct SidebarView: View {
                 Label(model.cards.isEmpty ? "Copy a Card or Folder…" : "Copy a Folder…", systemImage: "plus.square.on.square")
                     .tag(SidebarItem.copyFolder)
             }
-            if model.duplicateBytes > 0 {
-                Section("Catalog") {
+            Section("Catalog") {
+                Label("Browse Folders", systemImage: "folder")
+                    .help("Folders of every drive in one tree, including drives that are not connected")
+                    .tag(SidebarItem.browse)
+                if model.duplicateBytes > 0 {
                     Label("Duplicates", systemImage: "doc.on.doc").badge(Text(Fmt.bytes(model.duplicateBytes)))
                         .help("Media files stored on more than one drive")
                         .tag(SidebarItem.duplicates)
