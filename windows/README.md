@@ -21,7 +21,7 @@ dotnet publish src/DriveShelf.App -c Release -r win-x64 -p:Platform=x64 -o out/D
 dotnet publish src/dshelf -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o out/dshelf
 ```
 
-GitHub Actions builds both architectures on every push (`.github/workflows/windows.yml`); tags `windows-v*` attach the zips to the release.
+For the other architecture use `-r win-arm64 -p:Platform=ARM64`.
 
 ## Differences from the macOS app
 
