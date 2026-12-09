@@ -90,6 +90,33 @@ public class CatalogTests
         Assert.Null(cat.Drive("B"));
         Assert.Empty(cat.Search("backup"));
     }
+
+    [Fact]
+    public void FolderFilesProjectFoldersAndYears()
+    {
+        using var cat = new Catalog(Path.Combine(Tmp.Dir(), "c.sqlite"));
+        cat.DriveSeen(Vol("A", "Alpha"));
+        var old = new DateTimeOffset(2019, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        cat.UpsertFiles("A", 1, [
+            new("P/one.mov", 10, null), new("P/two.mov", 10, null), new("P/sub/three.mov", 10, null), new("P0/x.mov", 10, null),
+            new("top.txt", 10, null),
+            new("_from-4TB1/2026-10-03-Japan/a.mp4", 10, null), new("_from-4TB1/2026-10-04-Japan/b.mp4", 10, null),
+            new("2025-05-18-Wine/A7S3/c.mp4", 10, null), new("Stuff/d.mov", 10, old),
+        ]);
+        cat.FinishScan("A", 1);
+        Assert.Equal(["one.mov", "two.mov"], cat.Files("A", "P").Select(f => f.Name));
+        Assert.Equal(["top.txt"], cat.Files("A", "").Select(f => f.Name));
+
+        var tree = Assert.Single(cat.AllFolderTrees()).Value;
+        Assert.Equal(9, tree.Files);
+        Assert.Equal(["2026-10-03-Japan", "2026-10-04-Japan", "2025-05-18-Wine", "P", "P0", "Stuff"],
+                     tree.ProjectFolders().Select(n => n.Name));
+        Assert.Equal(2019, tree.Children.Single(n => n.Name == "Stuff").Year);
+        Assert.Equal(2026, FolderNode.YearInName("2026-10-03-Japan"));
+        Assert.Equal(2025, FolderNode.YearInName("Trip_2025"));
+        Assert.Null(FolderNode.YearInName("C0001"));
+        Assert.Null(FolderNode.YearInName("20261003"));
+    }
 }
 
 public class CopyEngineTests

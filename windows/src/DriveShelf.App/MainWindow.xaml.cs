@@ -117,17 +117,19 @@ public sealed partial class MainWindow : Window
         }
         var copyFolder = Item(model.Cards.Count == 0 ? "Copy a Card or Folder…" : "Copy a Folder…", "", null, SidebarItem.CopyFolder);
 
+        Header("Catalog");
+        var allFolders = Item("All Folders", "\uE8B7", null, SidebarItem.AllFolders);
+        ToolTipService.SetToolTip(allFolders, "Every drive's folders in one list by year, as if they were on one drive");
+        var browse = Item("Browse by Drive", Ui.FolderGlyph, null, SidebarItem.Browse);
+        ToolTipService.SetToolTip(browse, "Folders and files of every drive in one tree, including drives that are not connected");
         NavigationViewItem? dup = null;
-        if (model.DuplicateBytes > 0)
-        {
-            Header("Catalog");
-            dup = Item("Duplicates", "", Fmt.Bytes(model.DuplicateBytes), SidebarItem.Duplicates);
-        }
+        if (model.DuplicateBytes > 0) dup = Item("Duplicates", "", Fmt.Bytes(model.DuplicateBytes), SidebarItem.Duplicates);
 
         selected ??= model.Sidebar switch
         {
             SidebarItem.All => all, SidebarItem.Connected => conn, SidebarItem.Offline => off, SidebarItem.Attention => att,
-            SidebarItem.Duplicates => dup, SidebarItem.CopyFolder => copyFolder, _ => null,
+            SidebarItem.Duplicates => dup, SidebarItem.Browse => browse, SidebarItem.AllFolders => allFolders,
+            SidebarItem.CopyFolder => copyFolder, _ => null,
         };
         Nav.SelectedItem = selected;
         building = false;
@@ -151,6 +153,8 @@ public sealed partial class MainWindow : Window
     // MARK: content
 
     CopyView? copyView;
+    UIElement? folderView;
+    SidebarItem folderViewKind;
     string? copyViewKey;
 
     void Render()
@@ -170,9 +174,23 @@ public sealed partial class MainWindow : Window
         else
         {
             copyView = null; copyViewKey = null;
-            if (model.SearchText.Trim().Length > 0) Host.Child = ResultsViews.Search(model);
-            else if (model.Sidebar == SidebarItem.Duplicates) Host.Child = new DuplicatesView(model).Root;
-            else Host.Child = ShelfView.Build(model, Render, RenderInspector);
+            // Folder views keep their state (open folders, filter) while drives come and go.
+            if (model.SearchText.Trim().Length == 0 && model.Sidebar is SidebarItem.Browse or SidebarItem.AllFolders)
+            {
+                if (folderView == null || folderViewKind != model.Sidebar)
+                {
+                    folderView = model.Sidebar == SidebarItem.Browse ? new BrowseView(model).Root : new AllFoldersView(model).Root;
+                    folderViewKind = model.Sidebar;
+                }
+                if (Host.Child != folderView) Host.Child = folderView;
+            }
+            else
+            {
+                folderView = null;
+                if (model.SearchText.Trim().Length > 0) Host.Child = ResultsViews.Search(model);
+                else if (model.Sidebar == SidebarItem.Duplicates) Host.Child = new DuplicatesView(model).Root;
+                else Host.Child = ShelfView.Build(model, Render, RenderInspector);
+            }
         }
         RenderInspector();
     }

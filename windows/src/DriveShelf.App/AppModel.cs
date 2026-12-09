@@ -6,7 +6,7 @@ using Microsoft.UI.Dispatching;
 
 namespace DriveShelf.App;
 
-public enum SidebarItem { All, Connected, Offline, Attention, Duplicates, Card, CopyFolder }
+public enum SidebarItem { All, Connected, Offline, Attention, Duplicates, Browse, AllFolders, Card, CopyFolder }
 
 public enum DriveSort { Name, Free, Fill, Capacity, Files, LastSeen, Indexed }
 
@@ -87,7 +87,11 @@ public sealed class AppModel
     public List<Job> Jobs { get; } = [];
     public long DuplicateBytes { get; private set; }
 
-    public SidebarItem Sidebar { get; set; } = SidebarItem.All;
+    public SidebarItem Sidebar { get; set; } = Environment.GetEnvironmentVariable("DRIVESHELF_SECTION") switch
+    {
+        // For screenshots and testing: open a section at launch.
+        "browse" => SidebarItem.Browse, "allFolders" => SidebarItem.AllFolders, _ => SidebarItem.All,
+    };
     public string? SidebarCard { get; set; }
     public string? Selection { get; set; }
     public string SearchText { get; set; } = "";

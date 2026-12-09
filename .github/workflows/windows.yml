@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ["windows-v*"]
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "scripts/demo-catalog.py", ".github/workflows/windows.yml"]
   pull_request:
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "scripts/demo-catalog.py", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
@@ -57,22 +57,32 @@ jobs:
           DRIVESHELF_NO_DIALOG: "1"
         run: |
           Get-ChildItem out/DriveShelf-win-x64 -Recurse -Include *.pri, *.xbf | ForEach-Object { $_.FullName.Substring((Resolve-Path out).Path.Length) }
-          $started = Get-Date
-          $p = Start-Process out/DriveShelf-win-x64/DriveShelf.exe -PassThru
-          Start-Sleep -Seconds 20
-          $log = Join-Path $env:LOCALAPPDATA "DriveShelf/crash.log"
-          if (Test-Path $log) { "--- crash.log"; Get-Content $log }
-          Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = $started } -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match "DriveShelf" } | Format-List TimeCreated, ProviderName, Message
-          if ($p.HasExited) { throw "DriveShelf.exe exited after start with code $($p.ExitCode)" }
-          "DriveShelf.exe is running after 20 s"
+          python ../scripts/demo-catalog.py "$PWD/demo.sqlite"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           New-Item -ItemType Directory -Force shots | Out-Null
-          $bmp.Save("$PWD/shots/launch.png")
-          Stop-Process -Id $p.Id
+          $log = Join-Path $env:LOCALAPPDATA "DriveShelf/crash.log"
+          function Shot($name, $vars) {
+            $started = Get-Date
+            foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
+            $p = Start-Process out/DriveShelf-win-x64/DriveShelf.exe -PassThru
+            Start-Sleep -Seconds 15
+            foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+            if (Test-Path $log) { "--- crash.log"; Get-Content $log }
+            Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = $started } -ErrorAction SilentlyContinue |
+              Where-Object { $_.Message -match "DriveShelf" } | Format-List TimeCreated, ProviderName, Message
+            if ($p.HasExited) { throw "${name}: DriveShelf.exe exited after start with code $($p.ExitCode)" }
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD/shots/$name.png")
+            Stop-Process -Id $p.Id
+            Start-Sleep -Seconds 2
+            "${name}: running, screenshot saved"
+          }
+          Shot "launch" @{}
+          Shot "all-folders" @{ DRIVESHELF_CATALOG = "$PWD/demo.sqlite"; DRIVESHELF_SECTION = "allFolders"; DRIVESHELF_OPEN_FOLDER = "Archive A/2026-01-13-Athens" }
+          Shot "browse" @{ DRIVESHELF_CATALOG = "$PWD/demo.sqlite"; DRIVESHELF_SECTION = "browse"; DRIVESHELF_BROWSE_EXPAND = "Backup 01"; DRIVESHELF_OPEN_FOLDER = "Backup 01/_from-Archive-A" }
+          if (Test-Path $log) { throw "crash.log was written" }
 
       - uses: actions/upload-artifact@v4
         with:

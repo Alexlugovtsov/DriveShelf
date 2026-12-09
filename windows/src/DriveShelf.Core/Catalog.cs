@@ -237,14 +237,42 @@ public sealed class Catalog : IDisposable
     public FolderNode FolderTree(string driveId)
     {
         var root = new FolderNode("", "");
-        foreach (var (path, size) in Query("select path, size from files where drive_id=$1",
-                                           r => (Text(r, "path") ?? "", Int(r, "size")), driveId))
+        foreach (var (path, size, modified) in Query("select path, size, modified from files where drive_id=$1",
+                                           r => (Text(r, "path") ?? "", Int(r, "size"), Text(r, "modified")), driveId))
         {
             var parts = path.Split('/');
-            root.Add(parts.AsSpan(0, parts.Length - 1), size);
+            root.Add(parts.AsSpan(0, parts.Length - 1), size, modified);
         }
         root.Sort();
         return root;
+    }
+
+    /// Folder trees of every drive in one pass over the catalog, keyed by drive id.
+    public Dictionary<string, FolderNode> AllFolderTrees()
+    {
+        var roots = new Dictionary<string, FolderNode>();
+        foreach (var (id, path, size, modified) in Query("select drive_id, path, size, modified from files",
+                     r => (Text(r, "drive_id") ?? "", Text(r, "path") ?? "", Int(r, "size"), Text(r, "modified"))))
+        {
+            if (!roots.TryGetValue(id, out var root)) roots[id] = root = new FolderNode("", "");
+            var parts = path.Split('/');
+            root.Add(parts.AsSpan(0, parts.Length - 1), size, modified);
+        }
+        foreach (var r in roots.Values) r.Sort();
+        return roots;
+    }
+
+    /// Files directly inside one folder of a drive ("" = the top level), by name.
+    public List<FileRecord> Files(string driveId, string inFolder)
+    {
+        var rows = inFolder.Length == 0
+            ? Query("select * from files where drive_id=$1 and instr(path, '/')=0", FileFrom, driveId)
+            // "folder/" <= path < "folder0" ('0' follows '/'), served by the (drive_id, path) index.
+            : Query("select * from files where drive_id=$1 and path>=$2 and path<$3", FileFrom, driveId, inFolder + "/", inFolder + "0");
+        var prefix = inFolder.Length == 0 ? 0 : inFolder.Length + 1;
+        rows.RemoveAll(f => f.Path.IndexOf('/', prefix) >= 0);
+        rows.Sort((a, b) => FolderNode.NaturalCompare(a.Name, b.Name));
+        return rows;
     }
 
     public static long NextScanNumber() => DateTimeOffset.Now.ToUnixTimeMilliseconds();
@@ -258,11 +286,51 @@ public sealed class FolderNode(string name, string path)
     public long Bytes { get; private set; }
     public int Files { get; private set; }
     public List<FolderNode> Children { get; } = [];
+    string? oldest;
     readonly Dictionary<string, FolderNode> kids = new(StringComparer.Ordinal);
 
-    internal void Add(ReadOnlySpan<string> components, long size)
+    /// Earliest modification date of a file inside.
+    public DateTimeOffset? Oldest => Iso.Parse(oldest);
+
+    /// Year in the name ("2026-10-03-Japan", "Trip_2025"), else of the oldest file inside.
+    public int? Year => YearInName(Name) ?? Oldest?.Year;
+
+    /// A standalone 19xx/20xx (1980–2099) in the name, not part of a longer number.
+    public static int? YearInName(string name)
+    {
+        for (int i = 0; i + 4 <= name.Length; i++)
+        {
+            bool digits = char.IsAsciiDigit(name[i]) && char.IsAsciiDigit(name[i + 1]) && char.IsAsciiDigit(name[i + 2]) && char.IsAsciiDigit(name[i + 3]);
+            if (!digits) continue;
+            if (i > 0 && char.IsAsciiDigit(name[i - 1])) continue;
+            if (i + 4 < name.Length && char.IsAsciiDigit(name[i + 4])) continue;
+            int y = int.Parse(name.AsSpan(i, 4));
+            if (y is >= 1980 and <= 2099) return y;
+        }
+        return null;
+    }
+
+    /// True when the name starts with a date, like camera-day and project folders do.
+    public bool IsDated => Name.Length >= 4 && YearInName(Name[..4]) != null && (Name.Length == 4 || !char.IsAsciiDigit(Name[4]));
+
+    /// The folders a person thinks of as "projects": the top-level folders, except that a folder
+    /// holding dated folders (a backup or archive container) is replaced by what is inside it.
+    public List<FolderNode> ProjectFolders()
+    {
+        var output = new List<FolderNode>();
+        void Visit(FolderNode n, bool top)
+        {
+            if (!n.IsDated && n.Children.Any(c => c.IsDated)) { foreach (var c in n.Children) Visit(c, false); }
+            else if (top || n.IsDated || n.Children.Count > 0 || n.Files > 0) output.Add(n);
+        }
+        foreach (var c in Children) Visit(c, true);
+        return output;
+    }
+
+    internal void Add(ReadOnlySpan<string> components, long size, string? modified = null)
     {
         Bytes += size; Files++;
+        if (modified != null && (oldest == null || string.CompareOrdinal(modified, oldest) < 0)) oldest = modified;
         if (components.IsEmpty) return;
         var first = components[0];
         if (!kids.TryGetValue(first, out var child))
@@ -271,7 +339,7 @@ public sealed class FolderNode(string name, string path)
             kids[first] = child;
             Children.Add(child);
         }
-        child.Add(components[1..], size);
+        child.Add(components[1..], size, modified);
     }
 
     internal void Sort()
@@ -280,7 +348,7 @@ public sealed class FolderNode(string name, string path)
         foreach (var c in Children) c.Sort();
     }
 
-    static int NaturalCompare(string a, string b) =>
+    public static int NaturalCompare(string a, string b) =>
         string.Compare(a, b, System.Globalization.CultureInfo.CurrentCulture,
                        System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.NumericOrdering);
 }
