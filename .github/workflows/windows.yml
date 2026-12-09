@@ -66,7 +66,18 @@ jobs:
             Where-Object { $_.Message -match "DriveShelf" } | Format-List TimeCreated, ProviderName, Message
           if ($p.HasExited) { throw "DriveShelf.exe exited after start with code $($p.ExitCode)" }
           "DriveShelf.exe is running after 20 s"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $bmp.Save("$PWD/shots/launch.png")
           Stop-Process -Id $p.Id
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: windows/shots/*
 
       - name: Pack
         shell: pwsh
