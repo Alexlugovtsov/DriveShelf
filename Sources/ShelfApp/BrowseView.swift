@@ -107,11 +107,7 @@ struct BrowseView: View {
                 if model.isConnected(d) { Button("Update Index") { model.index(d) } }
             }
         } else if let t = trees[key(d)] {
-            if let kids = t.children {
-                OutlineGroup(kids, children: \.children) { node in folderRow(d, node) }
-            } else {
-                Text("No folders, files are at the top level.").font(.callout).foregroundStyle(.secondary)
-            }
+            FolderContents(drive: d, path: "", subfolders: t.children ?? [])
         } else {
             ProgressView().controlSize(.small)
                 .task(id: key(d)) { await load(d) }
@@ -134,13 +130,7 @@ struct BrowseView: View {
                 .frame(minWidth: 64, alignment: .trailing)
         }
         .help("\(d.name)/\(node.path)\n\(node.files.formatted()) files")
-        .contextMenu {
-            Button("Show in Finder") { model.reveal(d, path: node.path) }.disabled(!model.isConnected(d))
-            Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("\(d.name)/\(node.path)", forType: .string)
-            }
-        }
+        .contextMenu { PathMenu(drive: d, path: node.path) }
     }
 
     private func load(_ d: Drive) async {
@@ -152,7 +142,9 @@ struct BrowseView: View {
 
     private var results: some View {
         List(matches) { m in
-            if let d = model.drives.first(where: { $0.id == m.driveID }) { folderRow(d, m.node, showDrive: true) }
+            if let d = model.drives.first(where: { $0.id == m.driveID }) {
+                FolderDisclosure(drive: d, node: m.node) { folderRow(d, m.node, showDrive: true) }
+            }
         }
         .listStyle(.inset)
         .overlay {

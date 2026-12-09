@@ -16,6 +16,7 @@ struct MainView: View {
                 else if !model.searchText.isEmpty { SearchResultsView() }
                 else if model.sidebar == .duplicates { DuplicatesView() }
                 else if model.sidebar == .browse { BrowseView() }
+                else if model.sidebar == .allFolders { AllFoldersView() }
                 else { ShelfGrid() }
                 if !model.jobs.isEmpty {
                     Divider()
@@ -83,8 +84,11 @@ struct SidebarView: View {
                     .tag(SidebarItem.copyFolder)
             }
             Section("Catalog") {
-                Label("Browse Folders", systemImage: "folder")
-                    .help("Folders of every drive in one tree, including drives that are not connected")
+                Label("All Folders", systemImage: "folder.badge.plus")
+                    .help("Every drive's folders in one list by year, as if they were on one drive")
+                    .tag(SidebarItem.allFolders)
+                Label("Browse by Drive", systemImage: "folder")
+                    .help("Folders and files of every drive in one tree, including drives that are not connected")
                     .tag(SidebarItem.browse)
                 if model.duplicateBytes > 0 {
                     Label("Duplicates", systemImage: "doc.on.doc").badge(Text(Fmt.bytes(model.duplicateBytes)))

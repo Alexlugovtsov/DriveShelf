@@ -222,11 +222,39 @@ public final class Catalog: Sendable {
     /// Folder tree of a drive, from the catalog (works with the drive unplugged).
     public func folderTree(driveID: String) throws -> FolderNode {
         let b = FolderNode.Builder(name: "", path: "")
-        for r in try db.query("select path, size from files where drive_id=?", [.text(driveID)]) {
+        for r in try db.query("select path, size, modified from files where drive_id=?", [.text(driveID)]) {
             guard let path = r.text("path") else { continue }
-            b.add(components: path.split(separator: "/").dropLast().map(String.init), size: r.int("size") ?? 0)
+            b.add(components: path.split(separator: "/").dropLast().map(String.init), size: r.int("size") ?? 0, modified: r.text("modified"))
         }
         return b.build()
+    }
+
+    /// Folder trees of every drive in one pass over the catalog, keyed by drive id.
+    public func allFolderTrees() throws -> [String: FolderNode] {
+        var builders: [String: FolderNode.Builder] = [:]
+        for r in try db.query("select drive_id, path, size, modified from files") {
+            guard let id = r.text("drive_id"), let path = r.text("path") else { continue }
+            let b = builders[id] ?? FolderNode.Builder(name: "", path: "")
+            builders[id] = b
+            b.add(components: path.split(separator: "/").dropLast().map(String.init), size: r.int("size") ?? 0, modified: r.text("modified"))
+        }
+        return builders.mapValues { $0.build() }
+    }
+
+    /// Files directly inside one folder of a drive ("" = the top level), by name.
+    public func files(driveID: String, inFolder folder: String) throws -> [FileRecord] {
+        let rows: [Row]
+        if folder.isEmpty {
+            rows = try db.query("select * from files where drive_id=? and instr(path, '/')=0", [.text(driveID)])
+        } else {
+            // "folder/" <= path < "folder0" ('0' follows '/'), served by the (drive_id, path) index.
+            rows = try db.query("select * from files where drive_id=? and path>=? and path<?",
+                                [.text(driveID), .text(folder + "/"), .text(folder + "0")])
+        }
+        let prefix = folder.isEmpty ? 0 : folder.count + 1
+        return rows.map(file(from:))
+            .filter { !$0.path.dropFirst(prefix).contains("/") }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     public func nextScanNumber() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
@@ -240,22 +268,70 @@ public struct FolderNode: Sendable, Identifiable, Hashable {
     public var bytes: Int64
     public var files: Int
     public var children: [FolderNode]?   // nil for a folder without subfolders (OutlineGroup convention)
+    public var oldest: Date? = nil       // earliest modification date of a file inside
+
+    /// Year in the name ("2026-10-03-Japan", "2026 Japan", "Trip_2025"), else of the oldest file inside.
+    public var year: Int? { FolderNode.yearInName(name) ?? oldest.map { Calendar(identifier: .gregorian).component(.year, from: $0) } }
+
+    /// A leading date ("2026-10-03", "2026_10", "2026 …") or a standalone 19xx/20xx anywhere in the name.
+    public static func yearInName(_ name: String) -> Int? {
+        let chars = Array(name)
+        var i = 0
+        while i + 4 <= chars.count {
+            let w = chars[i..<i + 4]
+            let before = i == 0 ? nil : chars[i - 1], after = i + 4 < chars.count ? chars[i + 4] : nil
+            if w.allSatisfy(\.isASCIIDigit), before.map({ !$0.isASCIIDigit }) ?? true, after.map({ !$0.isASCIIDigit }) ?? true,
+               let y = Int(String(w)), (1980...2099).contains(y) {
+                return y
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    /// True when the name starts with a date, like camera-day and project folders do.
+    public var isDated: Bool {
+        let c = Array(name.prefix(5))
+        return c.count >= 4 && c[0..<4].allSatisfy(\.isASCIIDigit) && (c.count == 4 || !c[4].isASCIIDigit) && FolderNode.yearInName(String(c[0..<4])) != nil
+    }
+
+    /// The folders a person thinks of as "projects": the top-level folders, except that a folder
+    /// holding dated folders (a backup or archive container) is replaced by what is inside it.
+    public func projectFolders() -> [FolderNode] {
+        var out: [FolderNode] = []
+        func visit(_ n: FolderNode, top: Bool) {
+            let kids = n.children ?? []
+            if !n.isDated, kids.contains(where: \.isDated) {
+                for k in kids { visit(k, top: false) }
+            } else if top || n.isDated || !kids.isEmpty || n.files > 0 {
+                out.append(n)
+            }
+        }
+        for c in children ?? [] { visit(c, top: true) }
+        return out
+    }
 
     final class Builder {
         let name: String, path: String
         var bytes: Int64 = 0, files = 0
+        var oldest: String?
         var kids: [String: Builder] = [:]
         init(name: String, path: String) { self.name = name; self.path = path }
-        func add(components: [String], size: Int64) {
+        func add(components: [String], size: Int64, modified: String? = nil) {
             bytes += size; files += 1
+            if let m = modified, oldest == nil || m < oldest! { oldest = m }
             guard let first = components.first else { return }
             let child = kids[first] ?? Builder(name: first, path: path.isEmpty ? first : path + "/" + first)
             kids[first] = child
-            child.add(components: Array(components.dropFirst()), size: size)
+            child.add(components: Array(components.dropFirst()), size: size, modified: modified)
         }
         func build() -> FolderNode {
             let c = kids.values.map { $0.build() }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            return FolderNode(name: name, path: path, bytes: bytes, files: files, children: c.isEmpty ? nil : c)
+            return FolderNode(name: name, path: path, bytes: bytes, files: files, children: c.isEmpty ? nil : c, oldest: ISO.date(oldest))
         }
     }
+}
+
+extension Character {
+    var isASCIIDigit: Bool { isASCII && isNumber }
 }

@@ -16,7 +16,7 @@ enum DriveSort: String, CaseIterable, Identifiable {
 }
 
 enum SidebarItem: Hashable {
-    case all, connected, offline, attention, duplicates, browse
+    case all, connected, offline, attention, duplicates, browse, allFolders
     case group(String)
     case enclosure(String)
     case card(String), copyFolder
@@ -73,7 +73,11 @@ final class AppModel {
         }
         refresh()
         // For screenshots and testing: open a section at launch.
-        if ProcessInfo.processInfo.environment["DRIVESHELF_SECTION"] == "browse" { sidebar = .browse }
+        switch ProcessInfo.processInfo.environment["DRIVESHELF_SECTION"] {
+        case "browse": sidebar = .browse
+        case "allFolders": sidebar = .allFolders
+        default: break
+        }
     }
 
     // MARK: Drives
@@ -138,7 +142,7 @@ final class AppModel {
         case .attention: list = drives.filter(needsAttention)
         case .group(let g): list = drives.filter { $0.group == g }
         case .enclosure(let e): list = drives.filter { $0.enclosure == e }
-        case .duplicates, .browse, .card, .copyFolder: list = drives + cardDrives
+        case .duplicates, .browse, .allFolders, .card, .copyFolder: list = drives + cardDrives
         }
         let byName: (Drive, Drive) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         switch sort {

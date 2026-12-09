@@ -96,6 +96,41 @@ func write(_ data: Data, to url: URL) throws {
         let f = try #require(try cat.search("A001").first)
         #expect(try cat.copies(of: f).count == 1)
     }
+
+    @Test func folderFilesAndAllTrees() throws {
+        let dir = try tempDir()
+        let cat = try Catalog(url: dir.appendingPathComponent("c.sqlite"))
+        let a = dir.appendingPathComponent("a")
+        for p in ["P/one.mov", "P/two.mov", "P/sub/three.mov", "P0/x.mov", "top.txt"] {
+            try write(Data(repeating: 1, count: 10), to: a.appendingPathComponent(p))
+        }
+        try Indexer(catalog: cat).index(volume: vol("A", "Disk A", root: a))
+        #expect(try cat.files(driveID: "A", inFolder: "P").map(\.name) == ["one.mov", "two.mov"])
+        #expect(try cat.files(driveID: "A", inFolder: "").map(\.name) == ["top.txt"])
+        let all = try cat.allFolderTrees()
+        #expect(all["A"]?.files == 5 && all["A"]?.oldest != nil)
+    }
+
+    @Test func projectFoldersAndYears() {
+        func n(_ name: String, _ kids: [FolderNode]? = nil, files: Int = 1) -> FolderNode {
+            FolderNode(name: name, path: name, bytes: 1, files: files, children: kids)
+        }
+        #expect(FolderNode.yearInName("2026-10-03-Japan") == 2026)
+        #expect(FolderNode.yearInName("Trip_2025") == 2025)
+        #expect(FolderNode.yearInName("C0001") == nil)
+        #expect(FolderNode.yearInName("20261003") == nil)
+        #expect(n("2026-10-03-Japan").isDated && !n("Japan 2026").isDated)
+
+        let root = n("", [
+            n("_from-4TB1", [n("2026-10-03-Japan"), n("2026-10-04-Japan"), n("misc")]),
+            n("2025-05-18-Wine", [n("A7S3")]),
+            n("CroftMotion", [n("japan")]),
+        ])
+        #expect(root.projectFolders().map(\.name) == ["2026-10-03-Japan", "2026-10-04-Japan", "misc", "2025-05-18-Wine", "CroftMotion"])
+        let old = FolderNode(name: "Stuff", path: "Stuff", bytes: 1, files: 1, children: nil,
+                             oldest: ISO8601DateFormatter().date(from: "2019-06-01T00:00:00Z"))
+        #expect(old.year == 2019)
+    }
 }
 
 @Suite struct CopyEngineTests {
