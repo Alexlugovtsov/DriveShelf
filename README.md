@@ -1,6 +1,6 @@
 # DriveShelf
 
-A catalog of every external drive you own, and a safe way to copy cards and projects onto them. macOS 14+, Apple silicon and Intel.
+A catalog of every external drive you own, and a safe way to copy cards and projects onto them. macOS 14+ (Apple silicon and Intel) and Windows 10/11 (x64 and ARM64, see [windows/](windows/)).
 
 ![DriveShelf icon](Resources/AppIcon-1024.png)
 
@@ -68,7 +68,6 @@ The catalog is a single SQLite file: `~/Library/Application Support/DriveShelf/c
 
 ## Roadmap
 
-- Windows version
 - Media metadata and thumbnails, MHL reports, MD5/SHA-1 checksums
 - Drive health (SMART where the bridge passes it through, I/O error watch)
 - Notarized builds

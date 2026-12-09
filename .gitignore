@@ -3,3 +3,8 @@ dist/
 .swiftpm/
 *.xcodeproj/
 .DS_Store
+bin/
+obj/
+windows/out/
+*.user
+.vs/

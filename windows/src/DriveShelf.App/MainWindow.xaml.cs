@@ -1,0 +1,190 @@
+using DriveShelf.Core;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace DriveShelf.App;
+
+public sealed partial class MainWindow : Window
+{
+    readonly AppModel model;
+    readonly DispatcherQueueTimer poll;
+    readonly DispatcherQueueTimer searchDelay;
+    string driveSignature = "";
+    bool building;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
+        TitleIcon.Source = new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon-256.png")));
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarArea);
+        SystemBackdrop = new MicaBackdrop();
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1320, 840));
+
+        model = new AppModel(DispatcherQueue);
+        model.Changed += Render;
+        model.JobsChanged += RenderJobs;
+        model.Error += ShowError;
+        model.Confirm = async (title, text, action) =>
+        {
+            var dialog = new ContentDialog
+            {
+                Title = title, Content = text, PrimaryButtonText = action, CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        };
+
+        poll = DispatcherQueue.CreateTimer();
+        poll.Interval = TimeSpan.FromSeconds(2);
+        poll.Tick += async (_, _) =>
+        {
+            var sig = DriveSignature();
+            if (sig == driveSignature) return;
+            driveSignature = sig;
+            await model.RefreshAsync();
+        };
+        poll.Start();
+
+        searchDelay = DispatcherQueue.CreateTimer();
+        searchDelay.Interval = TimeSpan.FromMilliseconds(250);
+        searchDelay.IsRepeating = false;
+        searchDelay.Tick += (_, _) => { model.SearchText = SearchBox.Text; Render(); };
+
+        Render();
+        RenderJobs();
+        driveSignature = DriveSignature();
+        _ = model.RefreshAsync();
+    }
+
+    /// Cheap check for plugged and unplugged drives: letters, readiness and labels.
+    static string DriveSignature()
+    {
+        try
+        {
+            return string.Join("|", DriveInfo.GetDrives().Where(d => d.DriveType is DriveType.Removable or DriveType.Fixed)
+                .Select(d => { try { return d.Name + (d.IsReady ? d.VolumeLabel : "-"); } catch { return d.Name; } }));
+        }
+        catch { return ""; }
+    }
+
+    public void ShowError(string message)
+    {
+        Alert.Message = message;
+        Alert.IsOpen = true;
+    }
+
+    // MARK: sidebar
+
+    void RenderSidebar()
+    {
+        building = true;
+        Nav.MenuItems.Clear();
+        NavigationViewItem? selected = null;
+        NavigationViewItem Item(string text, string glyph, string? trailing, object tag)
+        {
+            var g = Ui.Row(Ui.Text(text), trailing == null ? null : Ui.Text(trailing, 12, secondary: true));
+            var i = new NavigationViewItem { Content = g, Icon = new FontIcon { Glyph = glyph }, Tag = tag };
+            Nav.MenuItems.Add(i);
+            return i;
+        }
+        void Header(string text) => Nav.MenuItems.Add(new NavigationViewItemHeader { Content = text });
+
+        Header("Library");
+        var all = Item("All Drives", "", (model.Drives.Count + model.Cards.Count).ToString(), SidebarItem.All);
+        var conn = Item("Connected", "", (model.Drives.Count(model.IsConnected) + model.Cards.Count).ToString(), SidebarItem.Connected);
+        var off = Item("Offline", "", model.Drives.Count(d => !model.IsConnected(d)).ToString(), SidebarItem.Offline);
+        var att = Item("Needs Attention", "", model.Drives.Count(model.NeedsAttention).ToString(), SidebarItem.Attention);
+
+        Header("Cards");
+        foreach (var c in model.Cards)
+        {
+            var ci = Item(c.Name, Ui.CardGlyph, Fmt.Bytes(c.Capacity - c.Free), "card:" + c.Id);
+            ToolTipService.SetToolTip(ci, $"Copy {c.Name} ({Fmt.Bytes(c.Capacity - c.Free)}) to your drives");
+            var menu = new MenuFlyout();
+            menu.Items.Add(Ui.Item("Copy…", () => model.NewCopy(c)));
+            menu.Items.Add(Ui.Item("Eject", () => _ = model.Eject(c)));
+            ci.ContextFlyout = menu;
+            if (model.Sidebar == SidebarItem.Card && model.SidebarCard == c.Id) selected = ci;
+        }
+        var copyFolder = Item(model.Cards.Count == 0 ? "Copy a Card or Folder…" : "Copy a Folder…", "", null, SidebarItem.CopyFolder);
+
+        NavigationViewItem? dup = null;
+        if (model.DuplicateBytes > 0)
+        {
+            Header("Catalog");
+            dup = Item("Duplicates", "", Fmt.Bytes(model.DuplicateBytes), SidebarItem.Duplicates);
+        }
+
+        selected ??= model.Sidebar switch
+        {
+            SidebarItem.All => all, SidebarItem.Connected => conn, SidebarItem.Offline => off, SidebarItem.Attention => att,
+            SidebarItem.Duplicates => dup, SidebarItem.CopyFolder => copyFolder, _ => null,
+        };
+        Nav.SelectedItem = selected;
+        building = false;
+    }
+
+    void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (building || args.InvokedItemContainer?.Tag is not { } tag) return;
+        if (tag is string s && s.StartsWith("card:")) model.Select(SidebarItem.Card, s[5..]);
+        else if (tag is SidebarItem item) model.Select(item);
+        if (SearchBox.Text.Length > 0) { SearchBox.Text = ""; model.SearchText = ""; Render(); }
+    }
+
+    void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        searchDelay.Stop();
+        searchDelay.Start();
+    }
+
+    // MARK: content
+
+    CopyView? copyView;
+    string? copyViewKey;
+
+    void Render()
+    {
+        RenderSidebar();
+        if (model.Copying)
+        {
+            var key = model.CopySource?.Id ?? "folder";
+            if (copyView == null || copyViewKey != key)
+            {
+                copyView = new CopyView(model, this);
+                copyViewKey = key;
+            }
+            else copyView.DrivesChanged();
+            Host.Child = copyView.Root;
+        }
+        else
+        {
+            copyView = null; copyViewKey = null;
+            if (model.SearchText.Trim().Length > 0) Host.Child = ResultsViews.Search(model);
+            else if (model.Sidebar == SidebarItem.Duplicates) Host.Child = new DuplicatesView(model).Root;
+            else Host.Child = ShelfView.Build(model, Render, RenderInspector);
+        }
+        RenderInspector();
+    }
+
+    void RenderInspector()
+    {
+        var d = model.SelectedDrive;
+        InspectorHost.Child = d == null ? null : InspectorView.Build(model, d, Render);
+    }
+
+    void RenderJobs()
+    {
+        if (model.Jobs.Count == 0) { JobsHost.Child = null; return; }
+        JobsHost.Child = JobsView.Build(model);
+    }
+
+    public nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
+}
