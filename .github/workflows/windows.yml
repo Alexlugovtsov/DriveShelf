@@ -51,6 +51,23 @@ jobs:
           out/dshelf-win-x64/dshelf.exe dates src
           if (-not (Test-Path out/DriveShelf-win-x64/DriveShelf.exe)) { throw "DriveShelf.exe missing" }
 
+      - name: Launch app
+        shell: pwsh
+        env:
+          DRIVESHELF_NO_DIALOG: "1"
+        run: |
+          Get-ChildItem out/DriveShelf-win-x64 -Recurse -Include *.pri, *.xbf | ForEach-Object { $_.FullName.Substring((Resolve-Path out).Path.Length) }
+          $started = Get-Date
+          $p = Start-Process out/DriveShelf-win-x64/DriveShelf.exe -PassThru
+          Start-Sleep -Seconds 20
+          $log = Join-Path $env:LOCALAPPDATA "DriveShelf/crash.log"
+          if (Test-Path $log) { "--- crash.log"; Get-Content $log }
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = $started } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match "DriveShelf" } | Format-List TimeCreated, ProviderName, Message
+          if ($p.HasExited) { throw "DriveShelf.exe exited after start with code $($p.ExitCode)" }
+          "DriveShelf.exe is running after 20 s"
+          Stop-Process -Id $p.Id
+
       - name: Pack
         shell: pwsh
         run: |

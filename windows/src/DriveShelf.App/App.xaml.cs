@@ -11,14 +11,24 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
+            Crash.Report(e.Exception, window == null ? "launch" : "ui");
+            if (window == null) return; // nothing to show it in: let the app close
             e.Handled = true;
-            window?.ShowError(e.Exception.Message);
+            window.ShowError(e.Exception.Message);
         };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow();
-        window.Activate();
+        try
+        {
+            window = new MainWindow();
+            window.Activate();
+        }
+        catch (Exception e)
+        {
+            Crash.Report(e, "window");
+            Exit();
+        }
     }
 }
