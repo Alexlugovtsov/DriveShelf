@@ -14,7 +14,7 @@ public static class Program
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
-            Microsoft.UI.Xaml.Application.Start(_ =>
+            Microsoft.UI.Xaml.Application.Start(p =>
             {
                 SynchronizationContext.SetSynchronizationContext(
                     new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
