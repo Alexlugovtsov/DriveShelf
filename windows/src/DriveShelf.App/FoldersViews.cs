@@ -91,27 +91,27 @@ sealed class FolderTree
     FrameworkElement FileLabel(Drive d, FileRecord f)
     {
         var glyph = f.Kind switch { MediaKind.Video => "", MediaKind.Photo => "", MediaKind.Audio => "", _ => Ui.FileGlyph };
-        var row = Line(Ui.Icon(glyph, 13, Ui.Secondary), Ui.Text(f.Name, 13), f.Modified?.LocalDateTime.ToString("g") ?? "", Fmt.Bytes(f.Size));
+        var row = Line(Ui.Icon(glyph, 13, Ui.Secondary), Ui.Text(f.Name, 13), f.Modified?.LocalDateTime.ToString("d") ?? "", Fmt.Bytes(f.Size));
         ToolTipService.SetToolTip(row, f.Path);
         row.ContextFlyout = PathMenu(d, f.Path);
         return row;
     }
 
-    /// icon · name ……… detail · size
+    /// icon · name · extra ……… chip · detail · size. The name keeps at least 180 px; on a narrow
+    /// window the right-hand columns are cut off rather than the name.
     public static Grid Line(UIElement icon, UIElement name, string detail, string size, UIElement? extra = null, UIElement? chip = null)
     {
         var g = new Grid { ColumnSpacing = 8, MinHeight = 28 };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, new GridLength(130), new GridLength(80) })
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 180 });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 70 });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
         void Put(UIElement e, int c) { Grid.SetColumn((FrameworkElement)e, c); g.Children.Add(e); }
         Put(icon, 0);
-        if (extra != null)
-        {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            sp.Children.Add(name); sp.Children.Add(extra);
-            Put(sp, 1);
-        }
-        else Put(name, 1);
+        Put(name, 1);
+        if (extra != null) Put(extra, 2);
         if (chip != null) Put(chip, 3);
         var dt = Ui.Text(detail, 12, secondary: true); dt.HorizontalAlignment = HorizontalAlignment.Right; Put(dt, 4);
         var st = Ui.Text(size, 12, secondary: true); st.HorizontalAlignment = HorizontalAlignment.Right; Put(st, 5);
