@@ -4,6 +4,13 @@
 
 The Windows version of DriveShelf: the same catalog, copy engine and checksum lists as the macOS app, with a WinUI 3 interface. Windows 10 1809 or later, x64 and ARM64.
 
+## Install
+
+From the [releases](https://github.com/Alexlugovtsov/DriveShelf/releases) page:
+
+- **The app:** `DriveShelf-<version>-windows-x64.zip` (or `-arm64`). Unzip the whole folder and run `DriveShelf.exe` inside it. No .NET install needed. The build is unsigned, so SmartScreen asks first: **More info → Run anyway**.
+- **The command-line tool:** `dshelf-<version>-windows-*.zip` holds only `dshelf.exe`, which has no window. Double-clicking it just flashes a console. Run it from Command Prompt or PowerShell instead, e.g. `.\dshelf.exe volumes`.
+
 ## Layout
 
 - `src/DriveShelf.Core`: catalog (SQLite, same schema as macOS), XXH64, copy engine (one read, many destinations, uncached read-back verification, `.shelf/*.xxh64` manifests), shooting dates, indexer, USB-bridge-aware job lock, volume detection (WMI storage classes, cfgmgr32), eject / unmount / mount

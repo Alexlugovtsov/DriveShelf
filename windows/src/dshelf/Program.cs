@@ -52,6 +52,14 @@ try
         }
         default:
             Console.WriteLine(usage);
+            if (Launch.FromExplorer())
+            {
+                Console.WriteLine("dshelf is a command-line tool: run it from Command Prompt or PowerShell.");
+                Console.WriteLine("For the app with a window, download DriveShelf-<version>-windows-<arch>.zip and run DriveShelf.exe.");
+                Console.WriteLine();
+                Console.Write("Press any key to close...");
+                Console.ReadKey(true);
+            }
             break;
     }
     return 0;
@@ -60,4 +68,17 @@ catch (Exception e)
 {
     Console.Error.WriteLine("error: " + e.Message);
     return 1;
+}
+
+static class Launch
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint GetConsoleProcessList(uint[] list, uint count);
+
+    // Double-clicked in Explorer: the console window belongs to this process alone and closes with it.
+    public static bool FromExplorer()
+    {
+        if (!OperatingSystem.IsWindows() || Console.IsInputRedirected) return false;
+        try { return GetConsoleProcessList(new uint[2], 2) == 1; } catch { return false; }
+    }
 }
