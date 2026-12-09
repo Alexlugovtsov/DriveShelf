@@ -1,6 +1,8 @@
 using DriveShelf.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Markup;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace DriveShelf.App;
@@ -9,6 +11,30 @@ namespace DriveShelf.App;
 /// from the catalog only when opened, so even drives with 100,000 files stay quick.
 sealed class FolderTree
 {
+    /// What a node holds: a recipe for its row. The row is built each time the node is shown,
+    /// because TreeView recycles its containers and an element can only have one parent.
+    sealed class Row(Func<FrameworkElement> make) { public FrameworkElement Make() => make(); }
+
+    sealed class RowConverter : IValueConverter
+    {
+        public object? Convert(object value, Type targetType, object parameter, string language) => value is Row r ? r.Make() : value;
+        public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
+    }
+
+    static DataTemplate? template;
+    static DataTemplate Template()
+    {
+        if (template != null) return template;
+        Application.Current.Resources["DriveShelfRowConverter"] = new RowConverter();
+        template = (DataTemplate)XamlReader.Load("""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+              <TreeViewItem HorizontalContentAlignment="Stretch"
+                            Content="{Binding Content, Converter={StaticResource DriveShelfRowConverter}}" />
+            </DataTemplate>
+            """);
+        return template;
+    }
+
     public TreeView View { get; } = new() { SelectionMode = TreeViewSelectionMode.None, CanDragItems = false, CanReorderItems = false };
     readonly AppModel model;
     readonly Dictionary<TreeViewNode, Action<TreeViewNode>> fillers = [];
@@ -16,6 +42,7 @@ sealed class FolderTree
     public FolderTree(AppModel model)
     {
         this.model = model;
+        View.ItemTemplate = Template();
         View.Expanding += (_, e) =>
         {
             if (!e.Node.HasUnrealizedChildren || !fillers.Remove(e.Node, out var fill)) return;
@@ -27,9 +54,9 @@ sealed class FolderTree
     public void Clear() { View.RootNodes.Clear(); fillers.Clear(); }
 
     /// A node whose children are created by `fill` on first expand.
-    public TreeViewNode Lazy(UIElement content, Action<TreeViewNode> fill, bool expanded = false)
+    public TreeViewNode Lazy(Func<FrameworkElement> row, Action<TreeViewNode> fill, bool expanded = false)
     {
-        var n = new TreeViewNode { Content = content, HasUnrealizedChildren = true };
+        var n = new TreeViewNode { Content = new Row(row), HasUnrealizedChildren = true };
         fillers[n] = fill;
         if (expanded) { n.HasUnrealizedChildren = false; fillers.Remove(n); fill(n); n.IsExpanded = true; }
         return n;
@@ -38,8 +65,11 @@ sealed class FolderTree
     // For screenshots and testing: DRIVESHELF_OPEN_FOLDER="<drive>/<path>[;…]" opens those folders.
     static readonly string[] openAtStart = (Environment.GetEnvironmentVariable("DRIVESHELF_OPEN_FOLDER") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
 
-    public TreeViewNode Folder(Drive d, FolderNode f, UIElement? label = null) =>
-        Lazy(label ?? FolderLabel(d, f), n => FillFolder(n, d, f.Path, f.Children), openAtStart.Contains(d.Name + "/" + f.Path));
+    /// A node without children.
+    public static TreeViewNode Leaf(Func<FrameworkElement> row) => new() { Content = new Row(row) };
+
+    public TreeViewNode Folder(Drive d, FolderNode f, Func<FrameworkElement>? label = null) =>
+        Lazy(label ?? (() => FolderLabel(d, f)), n => FillFolder(n, d, f.Path, f.Children), openAtStart.Contains(d.Name + "/" + f.Path));
 
     /// Subfolders, then the files directly inside.
     public void FillFolder(TreeViewNode parent, Drive d, string path, List<FolderNode> subfolders)
@@ -47,7 +77,7 @@ sealed class FolderTree
         foreach (var c in subfolders) parent.Children.Add(Folder(d, c));
         List<FileRecord> files;
         try { files = model.Catalog.Files(d.Id, path); } catch (Exception e) { model.ShowError(e.Message); return; }
-        foreach (var f in files) parent.Children.Add(new TreeViewNode { Content = FileLabel(d, f) });
+        foreach (var f in files) parent.Children.Add(Leaf(() => FileLabel(d, f)));
     }
 
     public FrameworkElement FolderLabel(Drive d, FolderNode f, string? title = null)
@@ -163,10 +193,25 @@ sealed class BrowseView
         }
         hits.Sort((a, b) => FolderNode.NaturalCompare(a.f.Path, b.f.Path));
         status.Text = hits.Count >= 500 ? "First 500 folders. Type more to narrow it down." : $"{hits.Count} folders";
-        foreach (var (d, f) in hits) tree.View.RootNodes.Add(tree.Folder(d, f, tree.FolderLabel(d, f, $"{d.Name}  ›  {f.Path}")));
+        foreach (var (d, f) in hits) tree.View.RootNodes.Add(tree.Folder(d, f, () => tree.FolderLabel(d, f, $"{d.Name}  ›  {f.Path}")));
     }
 
     TreeViewNode DriveNode(Drive d)
+    {
+        bool open = Environment.GetEnvironmentVariable("DRIVESHELF_BROWSE_EXPAND") == d.Name;   // screenshots and testing
+        return tree.Lazy(() => DriveLabel(d), n =>
+        {
+            if (d.LastIndexed == null)
+            {
+                n.Children.Add(FolderTree.Leaf(() => Ui.Text($"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true)));
+                return;
+            }
+            var root = model.Catalog.FolderTree(d.Id);
+            tree.FillFolder(n, d, "", root.Children);
+        }, open);
+    }
+
+    FrameworkElement DriveLabel(Drive d)
     {
         bool on = model.IsConnected(d);
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -178,17 +223,7 @@ sealed class BrowseView
         dot.HorizontalAlignment = HorizontalAlignment.Right; dot.VerticalAlignment = VerticalAlignment.Bottom;
         icon.Children.Add(dot);
         var label = FolderTree.Line(icon, name, d.LastIndexed == null ? "not indexed" : $"{d.FileCount:N0} files", Fmt.Bytes(d.Capacity - d.Free));
-        bool open = Environment.GetEnvironmentVariable("DRIVESHELF_BROWSE_EXPAND") == d.Name;   // screenshots and testing
-        return tree.Lazy(label, n =>
-        {
-            if (d.LastIndexed == null)
-            {
-                n.Children.Add(new TreeViewNode { Content = Ui.Text($"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true) });
-                return;
-            }
-            var root = model.Catalog.FolderTree(d.Id);
-            tree.FillFolder(n, d, "", root.Children);
-        }, open);
+        return label;
     }
 }
 
@@ -282,16 +317,23 @@ sealed class AllFoldersView
         foreach (var g in years)
         {
             var list = g.ToList();
-            var header = Ui.Row(Ui.Text(g.Key?.ToString() ?? "No date", 18, bold: true),
-                                Ui.Text($"{list.Count} folders · {Fmt.Bytes(list.Sum(e => e.Node.Bytes))}", 12, secondary: true));
-            header.Margin = new Thickness(0, 6, 0, 2);
-            tree.View.RootNodes.Add(tree.Lazy(header, n => { foreach (var e in list) n.Children.Add(EntryNode(e)); }, expanded: true));
+            var year = g.Key?.ToString() ?? "No date";
+            var summary = $"{list.Count} folders · {Fmt.Bytes(list.Sum(e => e.Node.Bytes))}";
+            FrameworkElement Header()
+            {
+                var h = Ui.Row(Ui.Text(year, 18, bold: true), Ui.Text(summary, 12, secondary: true));
+                h.Margin = new Thickness(0, 6, 0, 2);
+                return h;
+            }
+            tree.View.RootNodes.Add(tree.Lazy(Header, n => { foreach (var e in list) n.Children.Add(EntryNode(e)); }, expanded: true));
         }
         if (visible.Count == 0 && entries.Count > 0)
-            tree.View.RootNodes.Add(new TreeViewNode { Content = Ui.Text("No folders match.", 13, secondary: true) });
+            tree.View.RootNodes.Add(FolderTree.Leaf(() => Ui.Text("No folders match.", 13, secondary: true)));
     }
 
-    TreeViewNode EntryNode(Entry e)
+    TreeViewNode EntryNode(Entry e) => tree.Folder(e.Drive, e.Node, () => EntryLabel(e));
+
+    FrameworkElement EntryLabel(Entry e)
     {
         bool on = model.IsConnected(e.Drive);
         var parent = string.Join('/', e.Node.Path.Split('/').SkipLast(1));
@@ -311,6 +353,6 @@ sealed class AllFoldersView
         var label = FolderTree.Line(Ui.Icon(Ui.FolderGlyph, 14, Ui.Secondary), Ui.Text(e.Node.Name, 13), $"{e.Node.Files:N0} files", Fmt.Bytes(e.Node.Bytes), extra, chip);
         ToolTipService.SetToolTip(label, $"{e.Drive.Name}/{e.Node.Path}");
         label.ContextFlyout = tree.PathMenu(e.Drive, e.Node.Path);
-        return tree.Folder(e.Drive, e.Node, label);
+        return label;
     }
 }
