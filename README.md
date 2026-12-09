@@ -1,6 +1,6 @@
 # DriveShelf
 
-A catalog of every external drive you own, and a safe way to copy cards and projects onto them. macOS 14+ (Apple silicon and Intel) and Windows 10/11 (x64 and ARM64, experimental and not yet built on Windows, see [windows/](windows/)).
+A catalog of every external drive you own, and a safe way to copy cards and projects onto them. macOS 14+ (Apple silicon and Intel) and Windows 10/11 (x64 and ARM64, experimental, see [windows/](windows/)).
 
 ![DriveShelf icon](Resources/AppIcon-1024.png)
 

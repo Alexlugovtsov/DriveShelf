@@ -1,6 +1,6 @@
 # DriveShelf for Windows
 
-> **Status: experimental, not built or run on Windows yet.** The core library and its tests pass on macOS, and the app's C# code compiles against the Windows App SDK, but the XAML has not been compiled and the app has not been started on a Windows machine. Reports and fixes are welcome.
+> **Status: experimental.** The app and `dshelf` are built and tested on Windows by CI (core tests and a CLI smoke test pass on `windows-latest`), but the app has not yet been tried by hand on a Windows machine with real drives. Reports and fixes are welcome.
 
 The Windows version of DriveShelf: the same catalog, copy engine and checksum lists as the macOS app, with a WinUI 3 interface. Windows 10 1809 or later, x64 and ARM64.
 

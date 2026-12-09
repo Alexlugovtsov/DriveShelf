@@ -1,0 +1,19 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths-ignore: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test
+      - name: Build app
+        run: ./scripts/build-app.sh release
