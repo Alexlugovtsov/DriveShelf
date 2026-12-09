@@ -32,7 +32,9 @@ static class ShelfView
         {
             var g = new Grid { ColumnSpacing = 10, MinHeight = height, Padding = new Thickness(12, 0, 12, 0) };
             foreach (var c in cols)
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = c.Width == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(c.Width) });
+                g.ColumnDefinitions.Add(c.Width == 0
+                    ? new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 200 }
+                    : new ColumnDefinition { Width = new GridLength(c.Width) });
             return g;
         }
         void Put(Grid g, UIElement e, int col) { Grid.SetColumn((FrameworkElement)e, col); g.Children.Add(e); }

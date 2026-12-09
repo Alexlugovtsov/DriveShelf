@@ -24,7 +24,10 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
         SystemBackdrop = new MicaBackdrop();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1320, 840));
+        // 1320×840, but never larger than the screen's work area.
+        var work = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(Math.Min(1320, work.Width), Math.Min(840, work.Height)));
+        if (work.Width <= 1320 || work.Height <= 840) AppWindow.Move(new Windows.Graphics.PointInt32(work.X, work.Y));
 
         model = new AppModel(DispatcherQueue);
         model.Changed += Render;
