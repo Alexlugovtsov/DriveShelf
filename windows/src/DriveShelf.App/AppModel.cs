@@ -69,6 +69,9 @@ public sealed class Job : INotifyPropertyChanged
     }
 }
 
+/// A folder or file to put in a project.
+public sealed record ProjectTarget(string DriveId, string Path, bool IsFolder);
+
 public sealed record CopyRequest(string Source, string SourceName, VolumeInfo? SourceVolume, IReadOnlyList<VolumeInfo> Destinations,
                                  IReadOnlyList<CopyItem> Items, bool Verify, bool IndexAfter, bool EjectSource);
 
@@ -291,16 +294,18 @@ public sealed class AppModel
 
     public string DriveName(string id) => Drives.FirstOrDefault(d => d.Id == id)?.Name ?? "Forgotten drive";
 
-    /// Asks for a name, then creates the project (and adds the folder or file, if given) and opens it.
-    public async void NewProject(string? driveId = null, string path = "", bool isFolder = true)
+    /// Asks for a name, then creates the project, adds `targets` to it and opens it.
+    public async void NewProject(IReadOnlyList<ProjectTarget>? targets = null)
     {
-        var suggested = driveId == null ? "" : path.Length == 0 ? DriveName(driveId) : path[(path.LastIndexOf('/') + 1)..];
+        targets ??= [];
+        var names = targets.Select(t => t.Path.Length == 0 ? DriveName(t.DriveId) : t.Path[(t.Path.LastIndexOf('/') + 1)..]).Distinct().ToList();
+        var suggested = names.Count == 1 ? names[0] : "";
         var name = Prompt == null ? suggested : await Prompt("New Project", suggested, "Create");
         if (string.IsNullOrWhiteSpace(name)) return;
         try
         {
             var id = Catalog.CreateProject(name);
-            if (driveId != null) Catalog.AddToProject(id, driveId, path, isFolder);
+            foreach (var t in targets) Catalog.AddToProject(id, t.DriveId, t.Path, t.IsFolder);
             ProjectsChanged++;
             ReloadProjects();
             Select(SidebarItem.Project, id.ToString());
@@ -324,16 +329,60 @@ public sealed class AppModel
         Reload();
     }
 
-    public void AddToProject(Project p, string driveId, string path, bool isFolder)
+    public void AddToProject(Project p, IReadOnlyList<ProjectTarget> targets)
     {
+        var skipped = new List<string>();
         try
         {
-            if (!Catalog.AddToProject(p.Id, driveId, path, isFolder))
-                ShowError($"{(path.Length == 0 ? DriveName(driveId) : path)} is already in {p.Name}.");
+            foreach (var t in targets)
+                if (!Catalog.AddToProject(p.Id, t.DriveId, t.Path, t.IsFolder)) skipped.Add(t.Path.Length == 0 ? DriveName(t.DriveId) : t.Path);
         }
         catch (Exception e) { ShowError(e.Message); }
+        if (skipped.Count == 1) ShowError($"{skipped[0]} is already in {p.Name}.");
+        else if (skipped.Count > 1) ShowError($"{skipped.Count} of {targets.Count} were already in {p.Name}: {string.Join(", ", skipped.Take(3))}{(skipped.Count > 3 ? "…" : "")}.");
         ProjectsChanged++;
         Reload();
+    }
+
+    public void SetBackup(ProjectItem item, ProjectItem? original)
+    {
+        Catalog.SetBackup(item.Id, original?.Id);
+        ProjectsChanged++;
+        Reload();
+    }
+
+    public void MakeOriginal(ProjectItem item)
+    {
+        Catalog.MakeOriginal(item.Id);
+        ProjectsChanged++;
+        Reload();
+    }
+
+    /// Saves without redrawing, so typing is not interrupted.
+    public void SetCost(Project p, string cost)
+    {
+        Catalog.SetCost(p.Id, cost);
+        Projects = Catalog.Projects();
+    }
+
+    public void SetFinal(Project p, string? driveId, string? path)
+    {
+        Catalog.SetFinal(p.Id, driveId, path);
+        ProjectsChanged++;
+        Reload();
+    }
+
+    /// Opens a file picker; set by the window. Returns a full path or null.
+    public Func<Task<string?>>? PickFile { get; set; }
+
+    /// Picks the final file; it has to be on a drive DriveShelf knows.
+    public async void ChooseFinal(Project p)
+    {
+        if (PickFile == null || await PickFile() is not { } file) return;
+        var full = Path.GetFullPath(file);
+        var v = Connected.Values.Where(v => full.StartsWith(v.Root, StringComparison.OrdinalIgnoreCase)).MaxBy(v => v.Root.Length);
+        if (v == null) { ShowError($"{Path.GetFileName(full)} is not on an external drive in the catalog. Choose a file on one of your drives."); return; }
+        SetFinal(p, v.Id, full[v.Root.Length..].Replace('\\', '/').TrimStart('/'));
     }
 
     public void RemoveFromProject(ProjectItem item)

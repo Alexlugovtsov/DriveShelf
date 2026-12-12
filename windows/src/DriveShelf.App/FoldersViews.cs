@@ -129,18 +129,30 @@ sealed class FolderTree
             Clipboard.SetContent(p);
         }));
         m.Items.Add(new MenuFlyoutSeparator());
-        m.Items.Add(AddToProjectMenu(model, d.Id, path, isFolder));
+        m.Items.Add(AddToProjectMenu(model, [new ProjectTarget(d.Id, path, isFolder)]));
+        if (!isFolder && model.Projects.Count > 0)
+        {
+            var fin = new MenuFlyoutSubItem { Text = "Set as Final File of" };
+            foreach (var p in model.Projects) fin.Items.Add(Ui.Item(p.Name, () => model.SetFinal(p, d.Id, path)));
+            m.Items.Add(fin);
+        }
         return m;
     }
 
     /// "Add to Project" submenu: every project, then "New Project…".
-    public static MenuFlyoutSubItem AddToProjectMenu(AppModel model, string driveId, string path, bool isFolder)
+    public static MenuFlyoutSubItem AddToProjectMenu(AppModel model, IReadOnlyList<ProjectTarget> targets)
     {
-        var sub = new MenuFlyoutSubItem { Text = "Add to Project" };
-        foreach (var p in model.Projects) sub.Items.Add(Ui.Item(p.Name, () => model.AddToProject(p, driveId, path, isFolder)));
-        if (model.Projects.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
-        sub.Items.Add(Ui.Item("New Project…", () => model.NewProject(driveId, path, isFolder)));
+        var sub = new MenuFlyoutSubItem { Text = targets.Count > 1 ? $"Add {targets.Count} to Project" : "Add to Project" };
+        Fill(sub.Items, model, () => targets);
         return sub;
+    }
+
+    /// Projects, then "New Project…"; `targets` is read when an item is clicked.
+    public static void Fill(IList<MenuFlyoutItemBase> items, AppModel model, Func<IReadOnlyList<ProjectTarget>> targets)
+    {
+        foreach (var p in model.Projects) items.Add(Ui.Item(p.Name, () => model.AddToProject(p, targets())));
+        if (model.Projects.Count > 0) items.Add(new MenuFlyoutSeparator());
+        items.Add(Ui.Item("New Project…", () => model.NewProject(targets())));
     }
 }
 
@@ -250,6 +262,10 @@ sealed class AllFoldersView
     readonly CheckBox duplicatesOnly = new() { Content = "Duplicates only", MinWidth = 0 };
     readonly ComboBox order = new() { Items = { "Newest first", "Oldest first" }, SelectedIndex = 0 };
     readonly TextBlock status = Ui.Text("Reading the catalog…", 14, bold: true);
+    readonly TextBlock selectedText = Ui.Text("", 13, secondary: true);
+    readonly DropDownButton addButton = new() { Content = "Add to Project" };
+    readonly StackPanel selectionBar = new() { Orientation = Orientation.Horizontal, Spacing = 10, Visibility = Visibility.Collapsed };
+    readonly Dictionary<TreeViewNode, Entry> entryOf = [];
     List<Entry> entries = [];
 
     sealed class Entry(Drive drive, FolderNode node)
@@ -269,7 +285,18 @@ sealed class AllFoldersView
         Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         controls.Children.Add(duplicatesOnly); controls.Children.Add(order); controls.Children.Add(filter);
-        var top = Ui.Row(status, controls);
+        // Tick folders (or a whole year) to add several to a project at once.
+        tree.View.SelectionMode = TreeViewSelectionMode.Multiple;
+        tree.View.SelectionChanged += (_, _) => UpdateSelection();
+        var addMenu = new MenuFlyout();
+        addMenu.Opening += (_, _) => { addMenu.Items.Clear(); FolderTree.Fill(addMenu.Items, model, Targets); };
+        addButton.Flyout = addMenu;
+        selectionBar.Children.Add(selectedText);
+        selectionBar.Children.Add(addButton);
+        selectionBar.Children.Add(Ui.Link("Deselect", () => tree.View.SelectedNodes.Clear()));
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        left.Children.Add(status); left.Children.Add(selectionBar);
+        var top = Ui.Row(left, controls);
         top.Margin = new Thickness(16, 10, 16, 6);
         Root.Children.Add(top);
         Grid.SetRow(tree.View, 1);
@@ -316,9 +343,22 @@ sealed class AllFoldersView
         Render();
     }
 
+    List<Entry> Selected() => tree.View.SelectedNodes.Select(n => entryOf.GetValueOrDefault(n)).OfType<Entry>().Distinct().ToList();
+
+    IReadOnlyList<ProjectTarget> Targets() => Selected().Select(e => new ProjectTarget(e.Drive.Id, e.Node.Path, true)).ToList();
+
+    void UpdateSelection()
+    {
+        var sel = Selected();
+        selectionBar.Visibility = sel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        selectedText.Text = $"{sel.Count} selected · {Fmt.Bytes(sel.Sum(e => e.Node.Bytes))}";
+    }
+
     void Render()
     {
         tree.Clear();
+        entryOf.Clear();
+        UpdateSelection();
         var q = filter.Text.Trim();
         var visible = entries.Where(e => (duplicatesOnly.IsChecked != true || e.Copies > 1) &&
             (q.Length == 0 || e.Node.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase) || e.Drive.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase))).ToList();
@@ -343,7 +383,12 @@ sealed class AllFoldersView
             tree.View.RootNodes.Add(FolderTree.Leaf(() => Ui.Text("No folders match.", 13, secondary: true)));
     }
 
-    TreeViewNode EntryNode(Entry e) => tree.Folder(e.Drive, e.Node, () => EntryLabel(e));
+    TreeViewNode EntryNode(Entry e)
+    {
+        var n = tree.Folder(e.Drive, e.Node, () => EntryLabel(e));
+        entryOf[n] = e;
+        return n;
+    }
 
     FrameworkElement EntryLabel(Entry e)
     {

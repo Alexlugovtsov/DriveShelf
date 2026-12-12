@@ -42,6 +42,14 @@ public sealed partial class MainWindow : Window
             };
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         };
+        model.PickFile = async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+            var file = await picker.PickSingleFileAsync();
+            return file?.Path;
+        };
         model.Prompt = async (title, initial, action) =>
         {
             var box = new TextBox { Text = initial, PlaceholderText = "Name" };
@@ -220,7 +228,7 @@ public sealed partial class MainWindow : Window
             {
                 folderView = null;
                 // Rebuilt only when the project, its items or the drives change, so open folders stay open.
-                var key = $"{project.Id}|{project.Name}|{model.ProjectsChanged}|" + string.Join(",", model.Drives.Select(d => $"{d.Id}{d.LastIndexed}{model.IsConnected(d)}"));
+                var key = $"{project.Id}|{project.Name}|{project.FinalPath}|{model.ProjectsChanged}|" + string.Join(",", model.Drives.Select(d => $"{d.Id}{d.LastIndexed}{model.IsConnected(d)}"));
                 if (projectViewKey != key || Host.Child == null) { Host.Child = new ProjectView(model, project).Root; projectViewKey = key; }
             }
             else

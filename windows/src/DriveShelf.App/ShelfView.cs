@@ -201,7 +201,7 @@ static class ShelfView
         yield return Ui.Item("Eject", () => model.Eject(d), on);
         yield return Ui.Item("Unmount", () => model.Unmount(d), on);
         if (model.UnmountedOf(d.Id) != null) yield return Ui.Item("Mount", () => model.Mount(d));
-        yield return FolderTree.AddToProjectMenu(model, d.Id, "", true);
+        yield return FolderTree.AddToProjectMenu(model, [new ProjectTarget(d.Id, "", true)]);
         yield return new MenuFlyoutSeparator();
         var colors = new MenuFlyoutSubItem { Text = "Label Color" };
         colors.Items.Add(Ui.Item("None", () => model.Update(d, d.Group, null, d.Notes)));

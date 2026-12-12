@@ -132,6 +132,58 @@ public class CatalogTests
     }
 
     [Fact]
+    public void ProjectBackupsCostAndFinal()
+    {
+        using var cat = new Catalog(Path.Combine(Tmp.Dir(), "c.sqlite"));
+        foreach (var d in new[] { "A", "B", "C" }) cat.DriveSeen(Vol(d, "Disk " + d));
+        cat.UpsertFiles("A", 1, [new("Japan/A.mov", 10, null), new("Old/Japan/A.mov", 10, null)]); cat.FinishScan("A", 1);
+        cat.UpsertFiles("B", 1, [new("backup/Japan/A.mov", 10, null)]); cat.FinishScan("B", 1);
+        cat.UpsertFiles("C", 1, [new("Japan/A.mov", 4, null), new("Export/Japan final.mp4", 50, null)]); cat.FinishScan("C", 1);
+
+        var p = cat.CreateProject("Japan");
+        cat.AddToProject(p, "A", "Japan", true);
+        cat.AddToProject(p, "B", "backup/Japan", true);   // same name on another drive → backup
+        cat.AddToProject(p, "C", "Japan", true);
+        cat.AddToProject(p, "A", "Old/Japan", true);      // same drive → not linked
+        var items = cat.ProjectItems(p);
+        ProjectItem Item(string d, string path) => items.First(i => i.DriveId == d && i.Path == path);
+        var orig = Item("A", "Japan");
+        Assert.Null(orig.BackupOf);
+        Assert.Equal(orig.Id, Item("B", "backup/Japan").BackupOf);
+        Assert.Equal(orig.Id, Item("C", "Japan").BackupOf);
+        Assert.Null(Item("A", "Old/Japan").BackupOf);
+        Assert.Equal(BackupState.Ok, Item("B", "backup/Japan").BackupStateFor(orig));
+        Assert.Equal(BackupState.Differs, Item("C", "Japan").BackupStateFor(orig));
+
+        cat.SetBackup(Item("A", "Old/Japan").Id, Item("C", "Japan").Id);     // attaches to the group's original
+        items = cat.ProjectItems(p);
+        Assert.Equal(orig.Id, Item("A", "Old/Japan").BackupOf);
+        Assert.Equal(BackupState.SameDrive, Item("A", "Old/Japan").BackupStateFor(orig));
+
+        cat.MakeOriginal(Item("B", "backup/Japan").Id);
+        items = cat.ProjectItems(p);
+        var newOrig = Item("B", "backup/Japan");
+        Assert.Null(newOrig.BackupOf);
+        Assert.All(items.Where(i => i.Id != newOrig.Id), i => Assert.Equal(newOrig.Id, i.BackupOf));
+
+        cat.SetBackup(newOrig.Id, Item("A", "Japan").Id);                    // swap back
+        items = cat.ProjectItems(p);
+        Assert.Null(Item("A", "Japan").BackupOf);
+        Assert.Equal(Item("A", "Japan").Id, Item("B", "backup/Japan").BackupOf);
+
+        cat.RemoveFromProject(Item("A", "Japan").Id);                         // backups become originals
+        Assert.All(cat.ProjectItems(p), i => Assert.Null(i.BackupOf));
+
+        cat.SetCost(p, " 1 500 € ");
+        cat.SetFinal(p, "C", "Export/Japan final.mp4");
+        var pr = cat.Projects()[0];
+        Assert.Equal(("1 500 €", "C", "Export/Japan final.mp4"), (pr.Cost, pr.FinalDriveId, pr.FinalPath));
+        Assert.Equal(50, cat.FileInfo("C", "Export/Japan final.mp4")!.Size);
+        cat.SetCost(p, ""); cat.SetFinal(p, null, null);
+        Assert.True(cat.Projects()[0] is { Cost: null, FinalPath: null });
+    }
+
+    [Fact]
     public void FolderFilesProjectFoldersAndYears()
     {
         using var cat = new Catalog(Path.Combine(Tmp.Dir(), "c.sqlite"));

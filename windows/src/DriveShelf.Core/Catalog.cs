@@ -34,7 +34,9 @@ public sealed partial class Catalog : IDisposable
 
     public void Dispose() => db.Dispose();
 
-    void Migrate() => Exec("""
+    void Migrate()
+    {
+        Exec("""
         create table if not exists drives(
           id text primary key, name text not null, serial text, model text, medium text default 'unknown',
           bus text, enclosure text, enclosure_name text, filesystem text,
@@ -58,6 +60,8 @@ public sealed partial class Catalog : IDisposable
           unique(project_id, drive_id, path));
         update drives set serial=null where serial is not null and trim(serial, '0 -_.F')='';
         """);
+        MigrateProjects();
+    }
 
     // MARK: plumbing
 
@@ -202,7 +206,7 @@ public sealed partial class Catalog : IDisposable
     public void SetHash(string driveId, string path, string hash) =>
         Exec("update files set hash=$1 where drive_id=$2 and path=$3", hash, driveId, path);
 
-    static FileRecord FileFrom(SqliteDataReader r) => new(Int(r, "id"), Text(r, "drive_id") ?? "", Text(r, "path") ?? "",
+    internal static FileRecord FileFrom(SqliteDataReader r) => new(Int(r, "id"), Text(r, "drive_id") ?? "", Text(r, "path") ?? "",
         Text(r, "name") ?? "", MediaKinds.Parse(Text(r, "kind")), Int(r, "size"), Iso.Parse(Text(r, "modified")), Text(r, "hash"));
 
     /// Name search across every drive, connected or not. `*` and `?` work as wildcards.
