@@ -82,6 +82,7 @@ jobs:
           Shot "launch" @{}
           Shot "all-folders" @{ DRIVESHELF_CATALOG = "$PWD/demo.sqlite"; DRIVESHELF_SECTION = "allFolders"; DRIVESHELF_OPEN_FOLDER = "Archive A/2026-01-13-Athens" }
           Shot "browse" @{ DRIVESHELF_CATALOG = "$PWD/demo.sqlite"; DRIVESHELF_SECTION = "browse"; DRIVESHELF_BROWSE_EXPAND = "Backup 01"; DRIVESHELF_OPEN_FOLDER = "Backup 01/_from-Archive-A" }
+          Shot "project" @{ DRIVESHELF_CATALOG = "$PWD/demo.sqlite"; DRIVESHELF_SECTION = "project"; DRIVESHELF_OPEN_FOLDER = "Archive B/2026-10-03-Japan" }
           if (Test-Path $log) { throw "crash.log was written" }
 
       - uses: actions/upload-artifact@v4

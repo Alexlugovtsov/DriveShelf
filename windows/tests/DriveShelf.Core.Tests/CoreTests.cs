@@ -92,6 +92,46 @@ public class CatalogTests
     }
 
     [Fact]
+    public void ProjectsGroupFoldersAcrossDrives()
+    {
+        using var cat = new Catalog(Path.Combine(Tmp.Dir(), "c.sqlite"));
+        cat.DriveSeen(Vol("A", "Disk A"));
+        cat.DriveSeen(Vol("B", "Disk B"));
+        cat.UpsertFiles("A", 1, [new("Japan/day1/A.mov", 10, null), new("Japan/day2/B.mov", 10, null), new("Japan0/x.mov", 10, null)]);
+        cat.FinishScan("A", 1);
+        cat.UpsertFiles("B", 1, [new("Edit/japan.drp", 30, null)]);
+        cat.FinishScan("B", 1);
+
+        var id = cat.CreateProject("  Japan 2026 ");
+        Assert.Equal(["Japan 2026"], cat.Projects().Select(p => p.Name));
+        Assert.True(cat.AddToProject(id, "A", "Japan/day1/A.mov", false));
+        Assert.True(cat.AddToProject(id, "A", "Japan", true));        // replaces the file inside it
+        Assert.False(cat.AddToProject(id, "A", "Japan/day2", true));  // already inside Japan
+        Assert.True(cat.AddToProject(id, "B", "Edit/japan.drp", false));
+        Assert.True(cat.AddToProject(id, "B", "Gone", true));
+
+        var items = cat.ProjectItems(id);
+        Assert.Equal(["Japan", "Edit/japan.drp", "Gone"], items.Select(i => i.Path));
+        Assert.Equal((2, 20L), (items[0].Files, items[0].Bytes));   // Japan0 is not inside Japan
+        Assert.True(items[1].Found && items[1].Bytes == 30);
+        Assert.False(items[2].Found);
+        Assert.Equal(3, cat.Projects()[0].ItemCount);
+        Assert.Equal([id], cat.ProjectsContaining("A", "Japan/day2/B.mov"));
+        Assert.Empty(cat.ProjectsContaining("A", "Japan0/x.mov"));
+
+        var tree = cat.FolderTree("A", "Japan");
+        Assert.Equal(2, tree.Files);
+        Assert.Equal(["Japan/day1", "Japan/day2"], tree.Children.Select(c => c.Path));
+
+        cat.RemoveFromProject(items[2].Id);
+        cat.RenameProject(id, "Japan");
+        Assert.Equal(("Japan", 2), (cat.Projects()[0].Name, cat.Projects()[0].ItemCount));
+        cat.DeleteProject(id);
+        Assert.Empty(cat.Projects());
+        Assert.Equal(3, cat.Drive("A")!.FileCount);                    // deleting a project leaves the files alone
+    }
+
+    [Fact]
     public void FolderFilesProjectFoldersAndYears()
     {
         using var cat = new Catalog(Path.Combine(Tmp.Dir(), "c.sqlite"));

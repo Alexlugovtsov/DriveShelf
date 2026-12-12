@@ -6,7 +6,7 @@ using Microsoft.UI.Dispatching;
 
 namespace DriveShelf.App;
 
-public enum SidebarItem { All, Connected, Offline, Attention, Duplicates, Browse, AllFolders, Card, CopyFolder }
+public enum SidebarItem { All, Connected, Offline, Attention, Duplicates, Browse, AllFolders, Card, CopyFolder, Project }
 
 public enum DriveSort { Name, Free, Fill, Capacity, Files, LastSeen, Indexed }
 
@@ -90,9 +90,13 @@ public sealed class AppModel
     public SidebarItem Sidebar { get; set; } = Environment.GetEnvironmentVariable("DRIVESHELF_SECTION") switch
     {
         // For screenshots and testing: open a section at launch.
-        "browse" => SidebarItem.Browse, "allFolders" => SidebarItem.AllFolders, _ => SidebarItem.All,
+        "browse" => SidebarItem.Browse, "allFolders" => SidebarItem.AllFolders, "project" => SidebarItem.Project, _ => SidebarItem.All,
     };
     public string? SidebarCard { get; set; }
+    public long? SidebarProject { get; set; }
+    public List<Project> Projects { get; private set; } = [];
+    /// Bumped whenever project items change, so an open project view rebuilds.
+    public int ProjectsChanged { get; private set; }
     public string? Selection { get; set; }
     public string SearchText { get; set; } = "";
     public bool Copying { get; set; }
@@ -140,6 +144,7 @@ public sealed class AppModel
     {
         Drives = Catalog.Drives();
         DuplicateBytes = Catalog.DuplicateBytes();
+        ReloadProjects();
         if (Selection != null && !AllRows().Any(d => d.Id == Selection)) Selection = null;
         Selection ??= VisibleDrives().FirstOrDefault()?.Id;
         Changed?.Invoke();
@@ -267,6 +272,89 @@ public sealed class AppModel
         await RefreshAsync();
     }
 
+    // MARK: projects
+
+    /// Asks for a name: (title, initial text, button) → the name, or null when cancelled. Set by the window.
+    public Func<string, string, string, Task<string?>>? Prompt { get; set; }
+
+    void ReloadProjects()
+    {
+        Projects = Catalog.Projects();
+        if (Sidebar == SidebarItem.Project && (SidebarProject == null || !Projects.Any(p => p.Id == SidebarProject)))
+        {
+            SidebarProject = Projects.FirstOrDefault()?.Id;
+            if (SidebarProject == null) Sidebar = SidebarItem.AllFolders;
+        }
+    }
+
+    public Project? CurrentProject => Sidebar == SidebarItem.Project ? Projects.FirstOrDefault(p => p.Id == SidebarProject) : null;
+
+    public string DriveName(string id) => Drives.FirstOrDefault(d => d.Id == id)?.Name ?? "Forgotten drive";
+
+    /// Asks for a name, then creates the project (and adds the folder or file, if given) and opens it.
+    public async void NewProject(string? driveId = null, string path = "", bool isFolder = true)
+    {
+        var suggested = driveId == null ? "" : path.Length == 0 ? DriveName(driveId) : path[(path.LastIndexOf('/') + 1)..];
+        var name = Prompt == null ? suggested : await Prompt("New Project", suggested, "Create");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        try
+        {
+            var id = Catalog.CreateProject(name);
+            if (driveId != null) Catalog.AddToProject(id, driveId, path, isFolder);
+            ProjectsChanged++;
+            ReloadProjects();
+            Select(SidebarItem.Project, id.ToString());
+        }
+        catch (Exception e) { ShowError(e.Message); }
+    }
+
+    public async void RenameProject(Project p)
+    {
+        var name = Prompt == null ? null : await Prompt("Rename Project", p.Name, "Rename");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        Catalog.RenameProject(p.Id, name);
+        Reload();
+    }
+
+    public async void DeleteProject(Project p)
+    {
+        if (Confirm != null && !await Confirm($"Delete {p.Name}?",
+                "Only the project is deleted. Its folders and files stay on the drives.", "Delete")) return;
+        Catalog.DeleteProject(p.Id);
+        Reload();
+    }
+
+    public void AddToProject(Project p, string driveId, string path, bool isFolder)
+    {
+        try
+        {
+            if (!Catalog.AddToProject(p.Id, driveId, path, isFolder))
+                ShowError($"{(path.Length == 0 ? DriveName(driveId) : path)} is already in {p.Name}.");
+        }
+        catch (Exception e) { ShowError(e.Message); }
+        ProjectsChanged++;
+        Reload();
+    }
+
+    public void RemoveFromProject(ProjectItem item)
+    {
+        Catalog.RemoveFromProject(item.Id);
+        ProjectsChanged++;
+        Reload();
+    }
+
+    /// Saves notes without redrawing, so typing is not interrupted.
+    public void SaveNotes(Project p, string notes)
+    {
+        Catalog.UpdateProject(p.Id, notes.Length == 0 ? null : notes, p.Color);
+        Projects = Catalog.Projects();
+    }
+
+    public void Reveal(string driveId, string path)
+    {
+        if (Drives.FirstOrDefault(d => d.Id == driveId) is { } d) Reveal(d, path.Length == 0 ? null : path);
+    }
+
     // MARK: copy screen
 
     public void NewCopy(VolumeInfo? source)
@@ -291,6 +379,12 @@ public sealed class AppModel
     {
         switch (item)
         {
+            case SidebarItem.Project:
+                Sidebar = item;
+                SidebarProject = long.TryParse(cardId, out var pid) ? pid : Projects.FirstOrDefault()?.Id;
+                Copying = false;
+                Changed?.Invoke();
+                break;
             case SidebarItem.Card when Cards.FirstOrDefault(c => c.Id == cardId) is { } c: NewCopy(c); break;
             case SidebarItem.CopyFolder: NewCopy(null); break;
             default:

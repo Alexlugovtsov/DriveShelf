@@ -84,7 +84,7 @@ sealed class FolderTree
     {
         var row = Line(Ui.Icon(Ui.FolderGlyph, 14, Ui.Secondary), Ui.Text(title ?? f.Name, 13), $"{f.Files:N0} files", Fmt.Bytes(f.Bytes));
         ToolTipService.SetToolTip(row, $"{d.Name}/{f.Path}\n{f.Files:N0} files");
-        row.ContextFlyout = PathMenu(d, f.Path);
+        row.ContextFlyout = PathMenu(d, f.Path, true);
         return row;
     }
 
@@ -93,7 +93,7 @@ sealed class FolderTree
         var glyph = f.Kind switch { MediaKind.Video => "", MediaKind.Photo => "", MediaKind.Audio => "", _ => Ui.FileGlyph };
         var row = Line(Ui.Icon(glyph, 13, Ui.Secondary), Ui.Text(f.Name, 13), f.Modified?.LocalDateTime.ToString("d") ?? "", Fmt.Bytes(f.Size));
         ToolTipService.SetToolTip(row, f.Path);
-        row.ContextFlyout = PathMenu(d, f.Path);
+        row.ContextFlyout = PathMenu(d, f.Path, false);
         return row;
     }
 
@@ -118,7 +118,7 @@ sealed class FolderTree
         return g;
     }
 
-    public MenuFlyout PathMenu(Drive d, string path)
+    public MenuFlyout PathMenu(Drive d, string path, bool isFolder)
     {
         var m = new MenuFlyout();
         m.Items.Add(Ui.Item("Show in Explorer", () => model.Reveal(d, path), model.IsConnected(d)));
@@ -128,7 +128,19 @@ sealed class FolderTree
             p.SetText($"{d.Name}/{path}");
             Clipboard.SetContent(p);
         }));
+        m.Items.Add(new MenuFlyoutSeparator());
+        m.Items.Add(AddToProjectMenu(model, d.Id, path, isFolder));
         return m;
+    }
+
+    /// "Add to Project" submenu: every project, then "New Project…".
+    public static MenuFlyoutSubItem AddToProjectMenu(AppModel model, string driveId, string path, bool isFolder)
+    {
+        var sub = new MenuFlyoutSubItem { Text = "Add to Project" };
+        foreach (var p in model.Projects) sub.Items.Add(Ui.Item(p.Name, () => model.AddToProject(p, driveId, path, isFolder)));
+        if (model.Projects.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
+        sub.Items.Add(Ui.Item("New Project…", () => model.NewProject(driveId, path, isFolder)));
+        return sub;
     }
 }
 
@@ -352,7 +364,7 @@ sealed class AllFoldersView
         var chip = new Border { Child = chipContent, Padding = new Thickness(8, 2, 8, 2), CornerRadius = new CornerRadius(10), Background = Ui.Res("SubtleFillColorSecondaryBrush") };
         var label = FolderTree.Line(Ui.Icon(Ui.FolderGlyph, 14, Ui.Secondary), Ui.Text(e.Node.Name, 13), $"{e.Node.Files:N0} files", Fmt.Bytes(e.Node.Bytes), extra, chip);
         ToolTipService.SetToolTip(label, $"{e.Drive.Name}/{e.Node.Path}");
-        label.ContextFlyout = tree.PathMenu(e.Drive, e.Node.Path);
+        label.ContextFlyout = tree.PathMenu(e.Drive, e.Node.Path, true);
         return label;
     }
 }

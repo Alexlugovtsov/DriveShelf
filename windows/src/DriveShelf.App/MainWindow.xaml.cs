@@ -42,6 +42,20 @@ public sealed partial class MainWindow : Window
             };
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         };
+        model.Prompt = async (title, initial, action) =>
+        {
+            var box = new TextBox { Text = initial, PlaceholderText = "Name" };
+            box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(Ui.Text("A project groups folders and files, even when they are on different drives.", 13, secondary: true, wrap: true));
+            content.Children.Add(box);
+            var dialog = new ContentDialog
+            {
+                Title = title, Content = content, PrimaryButtonText = action, CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary, XamlRoot = Content.XamlRoot,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text.Trim() : null;
+        };
 
         poll = DispatcherQueue.CreateTimer();
         poll.Interval = TimeSpan.FromSeconds(2);
@@ -117,6 +131,19 @@ public sealed partial class MainWindow : Window
         }
         var copyFolder = Item(model.Cards.Count == 0 ? "Copy a Card or Folder…" : "Copy a Folder…", "", null, SidebarItem.CopyFolder);
 
+        Header("Projects");
+        foreach (var p in model.Projects)
+        {
+            var pi = Item(p.Name, "\uE8F1", p.ItemCount.ToString(), "project:" + p.Id);
+            var menu = new MenuFlyout();
+            menu.Items.Add(Ui.Item("Rename…", () => model.RenameProject(p)));
+            menu.Items.Add(Ui.Item("Delete Project…", () => model.DeleteProject(p)));
+            pi.ContextFlyout = menu;
+            if (model.Sidebar == SidebarItem.Project && model.SidebarProject == p.Id) selected = pi;
+        }
+        var newProject = Item("New Project…", "\uE710", null, "newproject");
+        ToolTipService.SetToolTip(newProject, "Group folders and files from any drives into a project");
+
         Header("Catalog");
         var allFolders = Item("All Folders", "\uE8B7", null, SidebarItem.AllFolders);
         ToolTipService.SetToolTip(allFolders, "Every drive's folders in one list by year, as if they were on one drive");
@@ -138,7 +165,9 @@ public sealed partial class MainWindow : Window
     void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         if (building || args.InvokedItemContainer?.Tag is not { } tag) return;
+        if (tag is "newproject") { model.NewProject(); RenderSidebar(); return; }
         if (tag is string s && s.StartsWith("card:")) model.Select(SidebarItem.Card, s[5..]);
+        else if (tag is string ps && ps.StartsWith("project:")) model.Select(SidebarItem.Project, ps[8..]);
         else if (tag is SidebarItem item) model.Select(item);
         if (SearchBox.Text.Length > 0) { SearchBox.Text = ""; model.SearchText = ""; Render(); }
     }
@@ -155,6 +184,7 @@ public sealed partial class MainWindow : Window
     CopyView? copyView;
     UIElement? folderView;
     SidebarItem folderViewKind;
+    string? projectViewKey;
     string? copyViewKey;
 
     void Render()
@@ -162,6 +192,7 @@ public sealed partial class MainWindow : Window
         RenderSidebar();
         if (model.Copying)
         {
+            projectViewKey = null;
             var key = model.CopySource?.Id ?? "folder";
             if (copyView == null || copyViewKey != key)
             {
@@ -174,6 +205,7 @@ public sealed partial class MainWindow : Window
         else
         {
             copyView = null; copyViewKey = null;
+            if (model.CurrentProject == null || model.SearchText.Trim().Length > 0) projectViewKey = null;
             // Folder views keep their state (open folders, filter) while drives come and go.
             if (model.SearchText.Trim().Length == 0 && model.Sidebar is SidebarItem.Browse or SidebarItem.AllFolders)
             {
@@ -184,9 +216,17 @@ public sealed partial class MainWindow : Window
                 }
                 if (Host.Child != folderView) Host.Child = folderView;
             }
+            else if (model.SearchText.Trim().Length == 0 && model.CurrentProject is { } project)
+            {
+                folderView = null;
+                // Rebuilt only when the project, its items or the drives change, so open folders stay open.
+                var key = $"{project.Id}|{project.Name}|{model.ProjectsChanged}|" + string.Join(",", model.Drives.Select(d => $"{d.Id}{d.LastIndexed}{model.IsConnected(d)}"));
+                if (projectViewKey != key || Host.Child == null) { Host.Child = new ProjectView(model, project).Root; projectViewKey = key; }
+            }
             else
             {
                 folderView = null;
+                projectViewKey = null;
                 if (model.SearchText.Trim().Length > 0) Host.Child = ResultsViews.Search(model);
                 else if (model.Sidebar == SidebarItem.Duplicates) Host.Child = new DuplicatesView(model).Root;
                 else Host.Child = ShelfView.Build(model, Render, RenderInspector);
