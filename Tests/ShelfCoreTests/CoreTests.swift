@@ -149,6 +149,56 @@ func write(_ data: Data, to url: URL) throws {
         #expect(try cat.drive(id: "A")?.fileCount == 3)        // deleting a project leaves the files alone
     }
 
+    @Test func projectBackupsCostAndFinal() throws {
+        let dir = try tempDir()
+        let cat = try Catalog(url: dir.appendingPathComponent("c.sqlite"))
+        let a = dir.appendingPathComponent("a"), b = dir.appendingPathComponent("b"), c = dir.appendingPathComponent("c")
+        try write(Data(repeating: 1, count: 10), to: a.appendingPathComponent("Japan/A.mov"))
+        try write(Data(repeating: 1, count: 10), to: b.appendingPathComponent("backup/Japan/A.mov"))
+        try write(Data(repeating: 1, count: 4), to: c.appendingPathComponent("Japan/A.mov"))
+        try write(Data(repeating: 1, count: 10), to: a.appendingPathComponent("Old/Japan/A.mov"))
+        try write(Data(repeating: 9, count: 50), to: c.appendingPathComponent("Export/Japan final.mp4"))
+        for (id, root) in [("A", a), ("B", b), ("C", c)] { try Indexer(catalog: cat).index(volume: vol(id, "Disk \(id)", root: root)) }
+
+        let p = try cat.createProject(name: "Japan")
+        try cat.addToProject(p, driveID: "A", path: "Japan", isFolder: true)
+        try cat.addToProject(p, driveID: "B", path: "backup/Japan", isFolder: true)   // same name on another drive → backup
+        try cat.addToProject(p, driveID: "C", path: "Japan", isFolder: true)
+        try cat.addToProject(p, driveID: "A", path: "Old/Japan", isFolder: true)      // same drive → not linked
+        var items = try cat.projectItems(p)
+        func item(_ d: String, _ path: String) -> ProjectItem { items.first { $0.driveID == d && $0.path == path }! }
+        let orig = item("A", "Japan")
+        #expect(orig.backupOf == nil && item("B", "backup/Japan").backupOf == orig.id && item("C", "Japan").backupOf == orig.id)
+        #expect(item("A", "Old/Japan").backupOf == nil)
+        #expect(item("B", "backup/Japan").backupState(original: orig) == .ok)
+        #expect(item("C", "Japan").backupState(original: orig) == .differs)
+
+        try cat.setBackup(itemID: item("A", "Old/Japan").id, of: item("C", "Japan").id)    // attaches to the group's original
+        items = try cat.projectItems(p)
+        #expect(item("A", "Old/Japan").backupOf == orig.id && item("A", "Old/Japan").backupState(original: orig) == .sameDrive)
+
+        try cat.makeOriginal(itemID: item("B", "backup/Japan").id)
+        items = try cat.projectItems(p)
+        let newOrig = item("B", "backup/Japan")
+        #expect(newOrig.backupOf == nil)
+        #expect(Set(items.filter { $0.id != newOrig.id }.map(\.backupOf)) == [newOrig.id])
+
+        try cat.setBackup(itemID: newOrig.id, of: item("A", "Japan").id)                 // swap back through the API
+        items = try cat.projectItems(p)
+        #expect(item("A", "Japan").backupOf == nil && item("B", "backup/Japan").backupOf == item("A", "Japan").id)
+
+        try cat.removeFromProject(itemID: item("A", "Japan").id)                         // backups become originals
+        #expect(try cat.projectItems(p).allSatisfy { $0.backupOf == nil })
+
+        try cat.setCost(p, " 1 500 € ")
+        try cat.setFinal(p, driveID: "C", path: "Export/Japan final.mp4")
+        let pr = try #require(try cat.projects().first)
+        #expect(pr.cost == "1 500 €" && pr.finalDriveID == "C" && pr.finalPath == "Export/Japan final.mp4")
+        #expect(try cat.fileInfo(driveID: "C", path: "Export/Japan final.mp4")?.size == 50)
+        try cat.setCost(p, ""); try cat.setFinal(p, driveID: nil, path: nil)
+        #expect(try cat.projects().first.map { $0.cost == nil && $0.finalPath == nil } == true)
+    }
+
     @Test func projectFoldersAndYears() {
         func n(_ name: String, _ kids: [FolderNode]? = nil, files: Int = 1) -> FolderNode {
             FolderNode(name: name, path: name, bytes: 1, files: files, children: kids)

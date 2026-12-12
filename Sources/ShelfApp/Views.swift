@@ -324,7 +324,7 @@ struct DriveMenu: View {
             .help("Unmount every volume on this disk and power it down, ready to unplug")
         Button("Unmount") { model.unmount(drive) }.disabled(!on)
             .help("Unmount only this volume; the disk stays attached")
-        AddToProjectMenu(driveID: drive.id, path: "", isFolder: true)
+        AddToProjectMenu(targets: [ProjectTarget(driveID: drive.id, path: "", isFolder: true)])
         Divider()
         Menu("Label Color") {
             ForEach(LabelColor.allCases) { c in
@@ -580,7 +580,7 @@ struct SearchResultsView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString("\(model.driveName(f.driveID))/\(f.path)", forType: .string)
                     }
-                    AddToProjectMenu(driveID: f.driveID, path: f.path, isFolder: false)
+                    AddToProjectMenu(targets: [ProjectTarget(driveID: f.driveID, path: f.path, isFolder: false)])
                 }
             } primaryAction: { ids in
                 if let id = ids.first, let f = model.searchResults.first(where: { $0.id == id }) { model.reveal(f) }

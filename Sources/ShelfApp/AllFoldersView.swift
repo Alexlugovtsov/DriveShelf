@@ -1,3 +1,4 @@
+import AppKit
 import ShelfCore
 import SwiftUI
 
@@ -10,6 +11,7 @@ struct AllFoldersView: View {
     @State private var filter = ""
     @State private var duplicatesOnly = false
     @State private var newestFirst = true
+    @State private var selected: Set<String> = []
 
     struct Entry: Identifiable {
         var id: String { drive.id + "/" + node.path }
@@ -49,6 +51,14 @@ struct AllFoldersView: View {
             HStack(spacing: 10) {
                 Text(loading ? "Reading the catalog…" : "\(visible.count.formatted()) folders")
                     .font(.headline)
+                if !chosen.isEmpty {
+                    Text("\(chosen.count) selected · \(Fmt.bytes(chosen.reduce(0) { $0 + $1.node.bytes }))")
+                        .font(.callout).foregroundStyle(.secondary)
+                    AddToProjectMenu(targets: targets(chosen), title: "Add to Project")
+                        .fixedSize()
+                        .help("Shift-click or ⌘-click folders to select several")
+                    Button("Deselect") { selected = [] }.buttonStyle(.link)
+                }
                 Spacer()
                 Toggle("Duplicates only", isOn: $duplicatesOnly).toggleStyle(.checkbox)
                 Picker("", selection: $newestFirst) {
@@ -61,11 +71,12 @@ struct AllFoldersView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            List {
+            List(selection: $selected) {
                 ForEach(sections, id: \.year) { section in
                     Section {
                         ForEach(section.entries) { e in
-                            FolderDisclosure(drive: e.drive, node: e.node) { EntryLabel(entry: e) }
+                            FolderDisclosure(drive: e.drive, node: e.node, menu: false) { EntryLabel(entry: e) }
+                                .tag(e.id)
                         }
                     } header: {
                         HStack {
@@ -78,6 +89,18 @@ struct AllFoldersView: View {
                 }
             }
             .listStyle(.inset)
+            .contextMenu(forSelectionType: String.self) { ids in
+                let picked = entries.filter { ids.contains($0.id) }
+                if picked.count == 1, let e = picked.first {
+                    PathMenu(drive: e.drive, path: e.node.path, isFolder: true)
+                } else if !picked.isEmpty {
+                    AddToProjectMenu(targets: targets(picked))
+                    Button("Copy Paths") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(picked.map { "\($0.drive.name)/\($0.node.path)" }.joined(separator: "\n"), forType: .string)
+                    }
+                }
+            }
             .overlay {
                 if loading { ProgressView() }
                 else if visible.isEmpty {
@@ -92,6 +115,13 @@ struct AllFoldersView: View {
         }
         .task(id: signature) { await load() }
         .onAppear { if let f = ProcessInfo.processInfo.environment["DRIVESHELF_BROWSE_FILTER"] { filter = f } }
+    }
+
+    /// Selected folders that are still on screen (the filter may hide some).
+    private var chosen: [Entry] { visible.filter { selected.contains($0.id) } }
+
+    private func targets(_ list: [Entry]) -> [ProjectTarget] {
+        list.map { ProjectTarget(driveID: $0.drive.id, path: $0.node.path, isFolder: true) }
     }
 
     private func load() async {

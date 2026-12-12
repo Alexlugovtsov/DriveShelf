@@ -68,7 +68,7 @@ final class AppModel {
         let id = UUID()
         var projectID: Int64?                 // nil = new project
         var name: String
-        var add: (driveID: String, path: String, isFolder: Bool)?   // added to a new project once it exists
+        var add: [ProjectTarget] = []         // added to a new project once it exists
     }
 
     /// A drive counts as stale when it was not indexed for this many days.
@@ -273,10 +273,10 @@ final class AppModel {
 
     func project(_ id: Int64) -> Project? { projects.first { $0.id == id } }
 
-    /// Asks for a name, then creates the project (and adds `item` to it, if given).
-    func newProject(adding item: (driveID: String, path: String, isFolder: Bool)? = nil) {
-        let suggested = item.map { $0.path.split(separator: "/").last.map(String.init) ?? driveName($0.driveID) } ?? ""
-        naming = NamingRequest(projectID: nil, name: suggested, add: item)
+    /// Asks for a name, then creates the project (and adds `items` to it).
+    func newProject(adding items: [ProjectTarget] = []) {
+        let names = Set(items.map { $0.path.split(separator: "/").last.map(String.init) ?? driveName($0.driveID) })
+        naming = NamingRequest(projectID: nil, name: names.count == 1 ? names.first! : "", add: items)
     }
 
     func rename(_ p: Project) { naming = NamingRequest(projectID: p.id, name: p.name) }
@@ -291,19 +291,64 @@ final class AppModel {
             return
         }
         guard let id = try? catalog.createProject(name: name) else { return }
-        if let a = r.add { _ = try? catalog.addToProject(id, driveID: a.driveID, path: a.path, isFolder: a.isFolder) }
+        for a in r.add { _ = try? catalog.addToProject(id, driveID: a.driveID, path: a.path, isFolder: a.isFolder) }
         reloadProjects()
+        projectsChanged += 1
         select(.project(id))
     }
 
-    func add(_ driveID: String, path: String, isFolder: Bool, to p: Project) {
+    func add(_ targets: [ProjectTarget], to p: Project) {
+        var skipped: [String] = []
         do {
-            if try !catalog.addToProject(p.id, driveID: driveID, path: path, isFolder: isFolder) {
-                errorMessage = "\(path.isEmpty ? driveName(driveID) : path) is already in \(p.name)."
+            for t in targets where try !catalog.addToProject(p.id, driveID: t.driveID, path: t.path, isFolder: t.isFolder) {
+                skipped.append(t.path.isEmpty ? driveName(t.driveID) : t.path)
             }
         } catch { errorMessage = "Could not add to \(p.name): \(error)" }
+        if !skipped.isEmpty {
+            errorMessage = skipped.count == 1 ? "\(skipped[0]) is already in \(p.name)."
+                : "\(skipped.count) of \(targets.count) were already in \(p.name): \(skipped.prefix(3).joined(separator: ", "))\(skipped.count > 3 ? "…" : "")."
+        }
         reloadProjects()
         projectsChanged += 1
+    }
+
+    func setBackup(_ item: ProjectItem, of original: ProjectItem?) {
+        try? catalog.setBackup(itemID: item.id, of: original?.id)
+        projectsChanged += 1
+    }
+
+    func makeOriginal(_ item: ProjectItem) {
+        try? catalog.makeOriginal(itemID: item.id)
+        projectsChanged += 1
+    }
+
+    func setCost(_ p: Project, _ cost: String) {
+        try? catalog.setCost(p.id, cost)
+        reloadProjects()
+    }
+
+    func setFinal(_ p: Project, driveID: String?, path: String?) {
+        try? catalog.setFinal(p.id, driveID: driveID, path: path)
+        reloadProjects()
+    }
+
+    /// Picks the final file in an open panel; it has to be on a drive DriveShelf knows.
+    func chooseFinal(_ p: Project) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        panel.message = "Choose the final file of \(p.name)"
+        if let v = connected.values.first { panel.directoryURL = v.url }
+        guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return }
+        let match = connected.values
+            .filter { url.path.hasPrefix($0.url.standardizedFileURL.path.hasSuffix("/") ? $0.url.standardizedFileURL.path : $0.url.standardizedFileURL.path + "/") }
+            .max { $0.url.path.count < $1.url.path.count }
+        guard let v = match else {
+            errorMessage = "\(url.lastPathComponent) is not on an external drive in the catalog. Choose a file on one of your drives."
+            return
+        }
+        var root = v.url.standardizedFileURL.path
+        if !root.hasSuffix("/") { root += "/" }
+        setFinal(p, driveID: v.id, path: String(url.path.dropFirst(root.count)))
     }
 
     func remove(_ item: ProjectItem) {
@@ -431,6 +476,13 @@ final class AppModel {
             return "\(report.files.count) files · \(Fmt.bytes(report.bytes)) · \(Fmt.bytes(Int64(speed)))/s · \(verified)"
         }
     }
+}
+
+/// A folder or file to put in a project.
+struct ProjectTarget: Hashable {
+    var driveID: String
+    var path: String
+    var isFolder: Bool
 }
 
 struct CopyError: Error, CustomStringConvertible { let message: String; var description: String { message } }

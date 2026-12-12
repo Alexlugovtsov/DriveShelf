@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 path = sys.argv[1]
 db = sqlite3.connect(path)
 db.executescript("""
+drop table if exists project_items; drop table if exists projects;
 create table if not exists drives(
   id text primary key, name text not null, serial text, model text, medium text default 'unknown',
   bus text, enclosure text, enclosure_name text, filesystem text,
@@ -23,12 +24,14 @@ create table if not exists files(
 create index if not exists files_name on files(name collate nocase);
 create index if not exists files_size_name on files(size, name);
 create table if not exists projects(
-  id integer primary key, name text not null, notes text, color text, created text);
+  id integer primary key, name text not null, notes text, color text, created text,
+  cost text, final_drive_id text, final_path text);
 create table if not exists project_items(
   id integer primary key, project_id integer not null references projects(id) on delete cascade,
   drive_id text not null, path text not null, is_folder integer not null default 1, added text,
+  backup_of integer references project_items(id) on delete set null,
   unique(project_id, drive_id, path));
-delete from project_items; delete from projects; delete from files; delete from drives;
+delete from files; delete from drives;
 """)
 rnd = random.Random(7)
 GB = 1 << 30
@@ -59,7 +62,7 @@ for i, (did, (name, cap, projs, prefix)) in enumerate(drives.items()):
     files = []
     for k, (day, title) in enumerate(projs):
         folder = f"{prefix}{day}-{title}"
-        n = 12 + (k * 5) % 17
+        n = 12 + zlib.crc32((day + title).encode()) % 17   # same folder = same files on every drive
         if did == "BACKUP-01" and title == "Athens":
             n -= 3   # an incomplete copy, shown as "differ"
         for fname, ext, kind, size, m in shoot(day, title, n, zlib.crc32((day + title).encode())):
@@ -74,12 +77,15 @@ for i, (did, (name, cap, projs, prefix)) in enumerate(drives.items()):
     db.executemany("insert into files(drive_id,path,name,ext,kind,size,modified) values(?,?,?,?,?,?,?)",
                    [(did, *f) for f in files])
 # A project that spans drives: footage on two archives and a music file.
-db.execute("insert into projects(id,name,notes,created) values(1,'Japan 2026','Edit for the channel, December',?)", (iso(now),))
+db.execute("insert into projects(id,name,notes,created,cost,final_drive_id,final_path) values(1,'Japan 2026','Edit for the channel, December',?,'2 400 €','SSD-01','Export/Japan 2026 final.mp4')", (iso(now),))
+db.execute("insert into files(drive_id,path,name,ext,kind,size,modified) values('SSD-01','Export/Japan 2026 final.mp4','Japan 2026 final.mp4','mp4','video',?,?)", (6 << 30, iso(now)))
 db.execute("insert into projects(id,name,created) values(2,'Wedding',?)", (iso(now),))
-db.executemany("insert into project_items(project_id,drive_id,path,is_folder,added) values(?,?,?,?,?)", [
-    (1, "ARCHIVE-B", "2026-10-03-Japan", 1, iso(now)), (1, "ARCHIVE-B", "2026-10-04-Japan", 1, iso(now)),
-    (1, "SSD-01", "2026-10-05-JapanRAW", 1, iso(now)), (1, "ARCHIVE-A", "Music/Lisbon mix.wav", 0, iso(now)),
-    (1, "ARCHIVE-A", "2026-12-Edit", 1, iso(now)),
-    (2, "ARCHIVE-A", "2026-06-20-Wedding", 1, iso(now))])
+db.executemany("insert into project_items(id,project_id,drive_id,path,is_folder,added,backup_of) values(?,?,?,?,?,?,?)", [
+    (1, 1, "ARCHIVE-B", "2026-10-03-Japan", 1, iso(now), None), (2, 1, "ARCHIVE-B", "2026-10-04-Japan", 1, iso(now), None),
+    (3, 1, "SSD-01", "2026-10-05-JapanRAW", 1, iso(now), None), (4, 1, "ARCHIVE-A", "Music/Lisbon mix.wav", 0, iso(now), None),
+    (5, 1, "ARCHIVE-A", "2026-12-Edit", 1, iso(now), None),
+    (6, 1, "SSD-01", "2026-10-03-Japan", 1, iso(now), 1), (7, 1, "BACKUP-01", "_from-Archive-A/2026-10-03-Japan", 1, iso(now), 1),
+    (8, 1, "ARCHIVE-B", "2026-10-05-JapanRAW", 1, iso(now), 3),   # RAW from SSD 01 backed up on Archive B
+    (9, 2, "ARCHIVE-A", "2026-06-20-Wedding", 1, iso(now), None), (10, 2, "ARCHIVE-B", "2026-06-20-Wedding", 1, iso(now), 9)])
 db.commit()
 print(f"{path}: {len(drives)} drives, {db.execute('select count(*) from files').fetchone()[0]} files")

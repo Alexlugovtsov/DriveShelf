@@ -13,6 +13,7 @@ extension MediaKind {
 struct FolderDisclosure<Label: View>: View {
     let drive: Drive
     let node: FolderNode
+    var menu = true          // false when the list shows its own menu for selected rows
     @ViewBuilder var label: () -> Label
     @State private var open = false
 
@@ -20,7 +21,7 @@ struct FolderDisclosure<Label: View>: View {
         DisclosureGroup(isExpanded: $open) {
             if open { FolderContents(drive: drive, path: node.path, subfolders: node.children ?? []) }
         } label: {
-            label().contextMenu { PathMenu(drive: drive, path: node.path, isFolder: true) }
+            if menu { label().contextMenu { PathMenu(drive: drive, path: node.path, isFolder: true) } } else { label() }
         }
         .onAppear {
             // For screenshots and testing: DRIVESHELF_OPEN_FOLDER="<drive>/<path>[;…]".
@@ -110,24 +111,28 @@ struct PathMenu: View {
             NSPasteboard.general.setString("\(drive.name)/\(path)", forType: .string)
         }
         Divider()
-        AddToProjectMenu(driveID: drive.id, path: path, isFolder: isFolder)
+        AddToProjectMenu(targets: [ProjectTarget(driveID: drive.id, path: path, isFolder: isFolder)])
+        if !isFolder, !model.projects.isEmpty {
+            Menu("Set as Final File of") {
+                ForEach(model.projects) { p in Button(p.name) { model.setFinal(p, driveID: drive.id, path: path) } }
+            }
+        }
     }
 }
 
 /// "Add to Project" submenu: every project, then "New Project…".
 struct AddToProjectMenu: View {
     @Environment(AppModel.self) private var model
-    let driveID: String
-    let path: String
-    let isFolder: Bool
+    let targets: [ProjectTarget]
+    var title: String? = nil
 
     var body: some View {
-        Menu("Add to Project") {
+        Menu(title ?? (targets.count > 1 ? "Add \(targets.count) to Project" : "Add to Project")) {
             ForEach(model.projects) { p in
-                Button(p.name) { model.add(driveID, path: path, isFolder: isFolder, to: p) }
+                Button(p.name) { model.add(targets, to: p) }
             }
             if !model.projects.isEmpty { Divider() }
-            Button("New Project…") { model.newProject(adding: (driveID, path, isFolder)) }
+            Button("New Project…") { model.newProject(adding: targets) }
         }
     }
 }

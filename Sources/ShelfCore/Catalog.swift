@@ -51,6 +51,7 @@ public final class Catalog: Sendable {
           unique(project_id, drive_id, path));
         update drives set serial=null where serial is not null and trim(serial, '0 -_.F')='';
         """)
+        try migrateProjects()
     }
 
     // MARK: Drives
@@ -140,6 +141,8 @@ public final class Catalog: Sendable {
     public func setHash(driveID: String, path: String, hash: String) throws {
         try db.execute("update files set hash=? where drive_id=? and path=?", [.text(hash), .text(driveID), .text(path)])
     }
+
+    func fileRecord(from r: Row) -> FileRecord { file(from: r) }
 
     private func file(from r: Row) -> FileRecord {
         FileRecord(id: r.int("id") ?? 0, driveID: r.text("drive_id") ?? "", path: r.text("path") ?? "",
