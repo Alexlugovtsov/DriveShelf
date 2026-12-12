@@ -20,6 +20,7 @@ enum SidebarItem: Hashable {
     case group(String)
     case enclosure(String)
     case card(String), copyFolder
+    case project(Int64)
 }
 
 extension SidebarItem {
@@ -59,6 +60,16 @@ final class AppModel {
     /// Source the New Copy sheet opens with; nil means "choose a folder".
     var copySource: VolumeInfo?
     var errorMessage: String?
+    var projects: [Project] = []
+    /// The name prompt for a new project or a rename; shown as an alert by MainView.
+    var naming: NamingRequest?
+
+    struct NamingRequest: Identifiable {
+        let id = UUID()
+        var projectID: Int64?                 // nil = new project
+        var name: String
+        var add: (driveID: String, path: String, isFolder: Bool)?   // added to a new project once it exists
+    }
 
     /// A drive counts as stale when it was not indexed for this many days.
     let staleDays = 30
@@ -71,11 +82,13 @@ final class AppModel {
                 Task { @MainActor in self?.refresh() }
             }
         }
+        reloadProjects()
         refresh()
         // For screenshots and testing: open a section at launch.
         switch ProcessInfo.processInfo.environment["DRIVESHELF_SECTION"] {
         case "browse": sidebar = .browse
         case "allFolders": sidebar = .allFolders
+        case "project": if let p = projects.first { sidebar = .project(p.id) }
         default: break
         }
     }
@@ -102,6 +115,7 @@ final class AppModel {
 
     func reloadDrives() {
         drives = (try? catalog.drives()) ?? []
+        reloadProjects()
         duplicateBytes = (try? catalog.duplicateBytes()) ?? 0
         if let s = selection, !drives.contains(where: { $0.id == s }) { selection = nil }
         if selection == nil { selection = visibleDrives.first?.id }
@@ -142,7 +156,7 @@ final class AppModel {
         case .attention: list = drives.filter(needsAttention)
         case .group(let g): list = drives.filter { $0.group == g }
         case .enclosure(let e): list = drives.filter { $0.enclosure == e }
-        case .duplicates, .browse, .allFolders, .card, .copyFolder: list = drives + cardDrives
+        case .duplicates, .browse, .allFolders, .card, .copyFolder, .project: list = drives + cardDrives
         }
         let byName: (Drive, Drive) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         switch sort {
@@ -248,6 +262,72 @@ final class AppModel {
         case .copyFolder: newCopy(from: nil)
         default: sidebar = item; copying = false
         }
+    }
+
+    // MARK: Projects
+
+    func reloadProjects() {
+        projects = (try? catalog.projects()) ?? []
+        if case .project(let id) = sidebar, !projects.contains(where: { $0.id == id }) { sidebar = .allFolders }
+    }
+
+    func project(_ id: Int64) -> Project? { projects.first { $0.id == id } }
+
+    /// Asks for a name, then creates the project (and adds `item` to it, if given).
+    func newProject(adding item: (driveID: String, path: String, isFolder: Bool)? = nil) {
+        let suggested = item.map { $0.path.split(separator: "/").last.map(String.init) ?? driveName($0.driveID) } ?? ""
+        naming = NamingRequest(projectID: nil, name: suggested, add: item)
+    }
+
+    func rename(_ p: Project) { naming = NamingRequest(projectID: p.id, name: p.name) }
+
+    func finishNaming(_ r: NamingRequest) {
+        naming = nil
+        let name = r.name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        if let id = r.projectID {
+            try? catalog.renameProject(id, to: name)
+            reloadProjects()
+            return
+        }
+        guard let id = try? catalog.createProject(name: name) else { return }
+        if let a = r.add { _ = try? catalog.addToProject(id, driveID: a.driveID, path: a.path, isFolder: a.isFolder) }
+        reloadProjects()
+        select(.project(id))
+    }
+
+    func add(_ driveID: String, path: String, isFolder: Bool, to p: Project) {
+        do {
+            if try !catalog.addToProject(p.id, driveID: driveID, path: path, isFolder: isFolder) {
+                errorMessage = "\(path.isEmpty ? driveName(driveID) : path) is already in \(p.name)."
+            }
+        } catch { errorMessage = "Could not add to \(p.name): \(error)" }
+        reloadProjects()
+        projectsChanged += 1
+    }
+
+    func remove(_ item: ProjectItem) {
+        try? catalog.removeFromProject(itemID: item.id)
+        reloadProjects()
+        projectsChanged += 1
+    }
+
+    func delete(_ p: Project) {
+        try? catalog.deleteProject(p.id)
+        reloadProjects()
+    }
+
+    func saveNotes(_ p: Project, _ notes: String) {
+        try? catalog.updateProject(p.id, notes: notes.isEmpty ? nil : notes, color: p.color)
+        reloadProjects()
+    }
+
+    /// Bumped whenever project items change, so open project views reload.
+    var projectsChanged = 0
+
+    func reveal(driveID: String, path: String) {
+        guard let v = connected[driveID] else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([path.isEmpty ? v.url : v.url.appendingPathComponent(path)])
     }
 
     // MARK: Search

@@ -130,7 +130,7 @@ struct BrowseView: View {
                 .frame(minWidth: 64, alignment: .trailing)
         }
         .help("\(d.name)/\(node.path)\n\(node.files.formatted()) files")
-        .contextMenu { PathMenu(drive: d, path: node.path) }
+        .contextMenu { PathMenu(drive: d, path: node.path, isFolder: true) }
     }
 
     private func load(_ d: Drive) async {

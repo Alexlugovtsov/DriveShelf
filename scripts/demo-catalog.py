@@ -22,7 +22,13 @@ create table if not exists files(
   hash text, scan integer default 0, unique(drive_id, path));
 create index if not exists files_name on files(name collate nocase);
 create index if not exists files_size_name on files(size, name);
-delete from files; delete from drives;
+create table if not exists projects(
+  id integer primary key, name text not null, notes text, color text, created text);
+create table if not exists project_items(
+  id integer primary key, project_id integer not null references projects(id) on delete cascade,
+  drive_id text not null, path text not null, is_folder integer not null default 1, added text,
+  unique(project_id, drive_id, path));
+delete from project_items; delete from projects; delete from files; delete from drives;
 """)
 rnd = random.Random(7)
 GB = 1 << 30
@@ -67,5 +73,13 @@ for i, (did, (name, cap, projs, prefix)) in enumerate(drives.items()):
                 iso(now - timedelta(days=200)), iso(now - timedelta(days=i * 9)), iso(now - timedelta(days=i * 9))))
     db.executemany("insert into files(drive_id,path,name,ext,kind,size,modified) values(?,?,?,?,?,?,?)",
                    [(did, *f) for f in files])
+# A project that spans drives: footage on two archives and a music file.
+db.execute("insert into projects(id,name,notes,created) values(1,'Japan 2026','Edit for the channel, December',?)", (iso(now),))
+db.execute("insert into projects(id,name,created) values(2,'Wedding',?)", (iso(now),))
+db.executemany("insert into project_items(project_id,drive_id,path,is_folder,added) values(?,?,?,?,?)", [
+    (1, "ARCHIVE-B", "2026-10-03-Japan", 1, iso(now)), (1, "ARCHIVE-B", "2026-10-04-Japan", 1, iso(now)),
+    (1, "SSD-01", "2026-10-05-JapanRAW", 1, iso(now)), (1, "ARCHIVE-A", "Music/Lisbon mix.wav", 0, iso(now)),
+    (1, "ARCHIVE-A", "2026-12-Edit", 1, iso(now)),
+    (2, "ARCHIVE-A", "2026-06-20-Wedding", 1, iso(now))])
 db.commit()
 print(f"{path}: {len(drives)} drives, {db.execute('select count(*) from files').fetchone()[0]} files")

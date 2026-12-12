@@ -20,7 +20,7 @@ struct FolderDisclosure<Label: View>: View {
         DisclosureGroup(isExpanded: $open) {
             if open { FolderContents(drive: drive, path: node.path, subfolders: node.children ?? []) }
         } label: {
-            label().contextMenu { PathMenu(drive: drive, path: node.path) }
+            label().contextMenu { PathMenu(drive: drive, path: node.path, isFolder: true) }
         }
         .onAppear {
             // For screenshots and testing: DRIVESHELF_OPEN_FOLDER="<drive>/<path>[;…]".
@@ -89,7 +89,7 @@ struct FileRow: View {
         .help(file.path)
         .contextMenu {
             Button("Show in Finder") { model.reveal(file) }.disabled(!model.isConnected(drive))
-            PathMenu(drive: drive, path: file.path, showReveal: false)
+            PathMenu(drive: drive, path: file.path, isFolder: false, showReveal: false)
         }
     }
 }
@@ -98,6 +98,7 @@ struct PathMenu: View {
     @Environment(AppModel.self) private var model
     let drive: Drive
     let path: String
+    let isFolder: Bool
     var showReveal = true
 
     var body: some View {
@@ -107,6 +108,26 @@ struct PathMenu: View {
         Button("Copy Path") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("\(drive.name)/\(path)", forType: .string)
+        }
+        Divider()
+        AddToProjectMenu(driveID: drive.id, path: path, isFolder: isFolder)
+    }
+}
+
+/// "Add to Project" submenu: every project, then "New Project…".
+struct AddToProjectMenu: View {
+    @Environment(AppModel.self) private var model
+    let driveID: String
+    let path: String
+    let isFolder: Bool
+
+    var body: some View {
+        Menu("Add to Project") {
+            ForEach(model.projects) { p in
+                Button(p.name) { model.add(driveID, path: path, isFolder: isFolder, to: p) }
+            }
+            if !model.projects.isEmpty { Divider() }
+            Button("New Project…") { model.newProject(adding: (driveID, path, isFolder)) }
         }
     }
 }

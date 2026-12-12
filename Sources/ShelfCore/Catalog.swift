@@ -43,6 +43,12 @@ public final class Catalog: Sendable {
         create table if not exists jobs(
           id text primary key, kind text, title text, state text, detail text,
           started text, finished text, bytes integer default 0, files integer default 0);
+        create table if not exists projects(
+          id integer primary key, name text not null, notes text, color text, created text);
+        create table if not exists project_items(
+          id integer primary key, project_id integer not null references projects(id) on delete cascade,
+          drive_id text not null, path text not null, is_folder integer not null default 1, added text,
+          unique(project_id, drive_id, path));
         update drives set serial=null where serial is not null and trim(serial, '0 -_.F')='';
         """)
     }

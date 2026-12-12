@@ -17,6 +17,7 @@ struct MainView: View {
                 else if model.sidebar == .duplicates { DuplicatesView() }
                 else if model.sidebar == .browse { BrowseView() }
                 else if model.sidebar == .allFolders { AllFoldersView() }
+                else if case .project(let id) = model.sidebar, let p = model.project(id) { ProjectView(project: p).id(p.id) }
                 else { ShelfGrid() }
                 if !model.jobs.isEmpty {
                     Divider()
@@ -46,6 +47,14 @@ struct MainView: View {
         .alert("DriveShelf", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
+        .alert(model.naming?.projectID == nil ? "New Project" : "Rename Project",
+               isPresented: Binding(get: { model.naming != nil }, set: { if !$0 { model.naming = nil } })) {
+            TextField("Name", text: Binding(get: { model.naming?.name ?? "" }, set: { model.naming?.name = $0 }))
+            Button(model.naming?.projectID == nil ? "Create" : "Rename") { if let r = model.naming { model.finishNaming(r) } }
+            Button("Cancel", role: .cancel) { model.naming = nil }
+        } message: {
+            Text("A project groups folders and files, even when they are on different drives.")
+        }
     }
 }
 
@@ -82,6 +91,20 @@ struct SidebarView: View {
                 }
                 Label(model.cards.isEmpty ? "Copy a Card or Folder…" : "Copy a Folder…", systemImage: "plus.square.on.square")
                     .tag(SidebarItem.copyFolder)
+            }
+            Section("Projects") {
+                ForEach(model.projects) { p in
+                    Label(p.name, systemImage: "square.stack")
+                        .badge(p.itemCount)
+                        .tag(SidebarItem.project(p.id))
+                        .contextMenu {
+                            Button("Rename…") { model.rename(p) }
+                            Button("Delete Project", role: .destructive) { model.delete(p) }
+                        }
+                }
+                Button { model.newProject() } label: { Label("New Project…", systemImage: "plus") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Group folders and files from any drives into a project")
             }
             Section("Catalog") {
                 Label("All Folders", systemImage: "folder.badge.plus")
@@ -301,6 +324,7 @@ struct DriveMenu: View {
             .help("Unmount every volume on this disk and power it down, ready to unplug")
         Button("Unmount") { model.unmount(drive) }.disabled(!on)
             .help("Unmount only this volume; the disk stays attached")
+        AddToProjectMenu(driveID: drive.id, path: "", isFolder: true)
         Divider()
         Menu("Label Color") {
             ForEach(LabelColor.allCases) { c in
@@ -556,6 +580,7 @@ struct SearchResultsView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString("\(model.driveName(f.driveID))/\(f.path)", forType: .string)
                     }
+                    AddToProjectMenu(driveID: f.driveID, path: f.path, isFolder: false)
                 }
             } primaryAction: { ids in
                 if let id = ids.first, let f = model.searchResults.first(where: { $0.id == id }) { model.reveal(f) }

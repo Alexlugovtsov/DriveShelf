@@ -111,6 +111,44 @@ func write(_ data: Data, to url: URL) throws {
         #expect(all["A"]?.files == 5 && all["A"]?.oldest != nil)
     }
 
+    @Test func projectsGroupFoldersAcrossDrives() throws {
+        let dir = try tempDir()
+        let cat = try Catalog(url: dir.appendingPathComponent("c.sqlite"))
+        let a = dir.appendingPathComponent("a"), b = dir.appendingPathComponent("b")
+        for p in ["Japan/day1/A.mov", "Japan/day2/B.mov", "Japan0/x.mov"] { try write(Data(repeating: 1, count: 10), to: a.appendingPathComponent(p)) }
+        try write(Data(repeating: 2, count: 30), to: b.appendingPathComponent("Edit/japan.drp"))
+        try Indexer(catalog: cat).index(volume: vol("A", "Disk A", root: a))
+        try Indexer(catalog: cat).index(volume: vol("B", "Disk B", root: b))
+
+        let id = try cat.createProject(name: "  Japan 2026 ")
+        #expect(try cat.projects().map(\.name) == ["Japan 2026"])
+        #expect(try cat.addToProject(id, driveID: "A", path: "Japan/day1/A.mov", isFolder: false))
+        #expect(try cat.addToProject(id, driveID: "A", path: "Japan", isFolder: true))      // replaces the file inside it
+        #expect(try !cat.addToProject(id, driveID: "A", path: "Japan/day2", isFolder: true)) // already inside Japan
+        #expect(try cat.addToProject(id, driveID: "B", path: "Edit/japan.drp", isFolder: false))
+        #expect(try cat.addToProject(id, driveID: "B", path: "Gone", isFolder: true))
+
+        let items = try cat.projectItems(id)
+        #expect(items.map(\.path) == ["Japan", "Edit/japan.drp", "Gone"])
+        #expect(items[0].files == 2 && items[0].bytes == 20)   // Japan0 is not inside Japan
+        #expect(items[1].bytes == 30 && items[1].found)
+        #expect(!items[2].found)
+        #expect(try cat.projects().first?.itemCount == 3)
+        #expect(try cat.projects(containing: "A", path: "Japan/day2/B.mov") == [id])
+        #expect(try cat.projects(containing: "A", path: "Japan0/x.mov").isEmpty)
+
+        let tree = try cat.folderTree(driveID: "A", under: "Japan")
+        #expect(tree.files == 2 && tree.children?.map(\.path) == ["Japan/day1", "Japan/day2"])
+
+        try cat.removeFromProject(itemID: items[2].id)
+        try cat.renameProject(id, to: "Japan")
+        #expect(try cat.projects().first?.name == "Japan" && cat.projects().first?.itemCount == 2)
+        try cat.deleteProject(id)
+        #expect(try cat.projects().isEmpty)
+        #expect(try cat.db.query("select count(*) n from project_items").first?.int("n") == 0)
+        #expect(try cat.drive(id: "A")?.fileCount == 3)        // deleting a project leaves the files alone
+    }
+
     @Test func projectFoldersAndYears() {
         func n(_ name: String, _ kids: [FolderNode]? = nil, files: Int = 1) -> FolderNode {
             FolderNode(name: name, path: name, bytes: 1, files: files, children: kids)
