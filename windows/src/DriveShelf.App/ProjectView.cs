@@ -51,7 +51,7 @@ sealed class ProjectView
             var list = g.OrderBy(i => i.Path, Comparer<string>.Create(FolderNode.NaturalCompare)).ToList();
             var drive = model.Drives.FirstOrDefault(d => d.Id == g.Key);
             tree.View.RootNodes.Add(tree.Lazy(() => DriveHeader(g.Key, drive, list),
-                n => { foreach (var i in list) n.Children.Add(ItemNode(i, drive)); }, expanded: true));
+                n => { foreach (var i in list) n.Children.Add(ItemNode(i, drive, items)); }, expanded: true));
         }
     }
 
