@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
         Header("Projects");
         foreach (var p in model.Projects)
         {
-            var pi = Item(p.Name, "\uE8F1", p.ItemCount.ToString(), "project:" + p.Id);
+            var pi = Item(p.Name, "\uE7B8", p.ItemCount.ToString(), "project:" + p.Id);
             var menu = new MenuFlyout();
             menu.Items.Add(Ui.Item("Rename…", () => model.RenameProject(p)));
             menu.Items.Add(Ui.Item("Delete Project…", () => model.DeleteProject(p)));
