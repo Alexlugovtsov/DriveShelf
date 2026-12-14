@@ -53,7 +53,7 @@ static class InspectorView
             var p = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             p.Children.Add(Ui.Icon("", 36, Ui.Secondary));
             p.Children.Add(Ui.Text("Not indexed yet", 16, bold: true));
-            p.Children.Add(Ui.Text($"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true, wrap: true));
+            p.Children.Add(Ui.Text(Volumes.IsThisComputer(d.Id) ? "Folders you copy to this PC appear here. Only those folders are indexed, not the whole disk." : $"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true, wrap: true));
             var b = Ui.Button("Update Index", () => model.Index(d));
             b.IsEnabled = model.IsConnected(d);
             p.Children.Add(b);

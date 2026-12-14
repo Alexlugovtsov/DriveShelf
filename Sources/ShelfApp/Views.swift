@@ -441,7 +441,7 @@ struct FolderTreeView: View {
                 ContentUnavailableView {
                     Label("Not indexed yet", systemImage: "folder.badge.questionmark")
                 } description: {
-                    Text("Index \(drive.name) once to see its folders, even after you unplug it.")
+                    Text(Volumes.isThisMac(drive.id) ? "Folders you copy to this Mac appear here. Only those folders are indexed, not the whole disk." : "Index \(drive.name) once to see its folders, even after you unplug it.")
                 } actions: {
                     Button("Update Index") { model.index(drive) }.disabled(!model.isConnected(drive))
                 }

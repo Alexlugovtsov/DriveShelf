@@ -102,7 +102,7 @@ struct BrowseView: View {
     private func driveContents(_ d: Drive) -> some View {
         if d.lastIndexed == nil {
             HStack {
-                Text("Index \(d.name) once to see its folders, even after you unplug it.")
+                Text(Volumes.isThisMac(d.id) ? "Folders you copy to this Mac appear here." : "Index \(d.name) once to see its folders, even after you unplug it.")
                     .font(.callout).foregroundStyle(.secondary)
                 if model.isConnected(d) { Button("Update Index") { model.index(d) } }
             }

@@ -227,7 +227,7 @@ sealed class BrowseView
         {
             if (d.LastIndexed == null)
             {
-                n.Children.Add(FolderTree.Leaf(() => Ui.Text($"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true)));
+                n.Children.Add(FolderTree.Leaf(() => Ui.Text(Volumes.IsThisComputer(d.Id) ? "Folders you copy to this PC appear here." : $"Index {d.Name} once to see its folders, even after you unplug it.", 13, secondary: true)));
                 return;
             }
             var root = model.Catalog.FolderTree(d.Id);
