@@ -105,6 +105,22 @@ public static class Fmt
         return v >= 100 ? $"{v:0} {units[i]}" : v >= 10 ? $"{v:0.#} {units[i]}" : $"{v:0.##} {units[i]}";
     }
 
+    /// "182 MB/s · 4 min left"; null while the speed is unknown.
+    public static string? Speed(double bytesPerSecond, double? secondsLeft)
+    {
+        if (bytesPerSecond <= 0) return null;
+        var s = $"{Bytes((long)bytesPerSecond)}/s";
+        if (secondsLeft is double left) s += $" · {Duration(left)} left";
+        return s;
+    }
+
+    public static string Duration(double seconds)
+    {
+        if (seconds < 60) return "<1 min";
+        var t = TimeSpan.FromSeconds(seconds);
+        return seconds < 3600 ? $"{(int)t.TotalMinutes} min" : $"{(int)t.TotalHours} h {t.Minutes} min";
+    }
+
     public static string Ago(DateTimeOffset? d, DateTimeOffset? now = null)
     {
         if (d == null) return "never";

@@ -508,7 +508,9 @@ public sealed class AppModel
             {
                 job.Fraction = p.Fraction;
                 var phase = p.Phase == CopyPhase.Verifying ? "Verifying" : "Copying";
-                job.Detail = $"{phase} · {p.FilesDone}/{p.FilesTotal} files · {p.CurrentFile}";
+                if (job.State != JobState.Running) return;
+                var speed = Fmt.Speed(p.BytesPerSecond, p.SecondsLeft) is string sp ? $" · {sp}" : "";
+                job.Detail = $"{phase}{speed} · {p.FilesDone}/{p.FilesTotal} files · {p.CurrentFile}";
             }));
             var report = await engine.RunAsync(r.Items, roots, progress, ct);
             var speed = report.Seconds > 0 ? report.Bytes / report.Seconds : 0;

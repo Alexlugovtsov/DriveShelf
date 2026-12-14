@@ -34,6 +34,8 @@ final class Job: Identifiable {
     var title: String
     var detail: String
     var fraction: Double?
+    /// Live speed and time left, e.g. "182 MB/s · 4 min left"; nil when not measured.
+    var speed: String?
     var state: State = .waiting
     var task: Task<Void, Never>?
     init(title: String, detail: String) { self.title = title; self.detail = detail }
@@ -395,11 +397,14 @@ final class AppModel {
             job.state = .running
             do {
                 job.detail = try await work(job)
+                job.speed = nil
                 job.state = .done
                 job.fraction = 1
             } catch is CancellationError {
+                job.speed = nil
                 job.state = .cancelled; job.detail = "Cancelled"
             } catch {
+                job.speed = nil
                 job.state = .failed; job.detail = "\(error)"
             }
             await lock.release(keys)
@@ -458,8 +463,10 @@ final class AppModel {
         run(job, keys: ResourceLock.keys(for: vols)) { job in
             let report = try await engine.run(items: r.items, roots: roots) { p in
                 Task { @MainActor in
+                    guard job.state == .running else { return }
                     job.fraction = p.fraction
                     let phase = p.phase == .verifying ? "Verifying" : "Copying"
+                    job.speed = Fmt.speed(p.bytesPerSecond, left: p.secondsLeft)
                     job.detail = "\(phase) · \(p.filesDone)/\(p.filesTotal) files · \(p.currentFile)"
                 }
             }
@@ -489,6 +496,20 @@ struct CopyError: Error, CustomStringConvertible { let message: String; var desc
 
 enum Fmt {
     static func bytes(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+    /// "182 MB/s · 4 min left"; nil while the speed is unknown.
+    static func speed(_ bytesPerSecond: Double, left: Double?) -> String? {
+        guard bytesPerSecond > 0 else { return nil }
+        var s = "\(bytes(Int64(bytesPerSecond)))/s"
+        if let left { s += " · \(duration(left)) left" }
+        return s
+    }
+    static func duration(_ seconds: Double) -> String {
+        if seconds < 60 { return "<1 min" }
+        let f = DateComponentsFormatter()
+        f.allowedUnits = seconds < 3600 ? [.minute] : [.hour, .minute]
+        f.unitsStyle = .abbreviated
+        return f.string(from: seconds) ?? ""
+    }
     static func ago(_ d: Date?) -> String {
         guard let d else { return "never" }
         if Date().timeIntervalSince(d) < 60 { return "just now" }

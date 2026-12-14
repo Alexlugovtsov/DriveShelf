@@ -46,9 +46,12 @@ struct DriveShelfCLI {
                 let src = URL(fileURLWithPath: args[1])
                 let dests = args.dropFirst(2).map { URL(fileURLWithPath: $0) }
                 let r = try await CopyEngine().run(source: src, destinations: dests) { p in
-                    FileHandle.standardError.write("\r\(p.phase.rawValue) \(Int(p.fraction * 100))% \(p.filesDone)/\(p.filesTotal)   ".data(using: .utf8)!)
+                    var speed = p.bytesPerSecond > 0 ? " \(bytes(Int64(p.bytesPerSecond)))/s" : ""
+                    if let left = p.secondsLeft { speed += ", \(Int(left / 60)) min \(Int(left) % 60) s left" }
+                    FileHandle.standardError.write("\r\(p.phase.rawValue) \(Int(p.fraction * 100))% \(p.filesDone)/\(p.filesTotal)\(speed)   ".data(using: .utf8)!)
                 }
-                print("\n\(r.files.count) files, \(bytes(r.bytes)) in \(Int(r.seconds)) s, manifest \(r.manifestName)")
+                let avg = r.seconds > 0 ? Int64(Double(r.bytes) / r.seconds) : 0
+                print("\n\(r.files.count) files, \(bytes(r.bytes)) in \(Int(r.seconds)) s (\(bytes(avg))/s), manifest \(r.manifestName)")
                 for f in r.failures { print("FAILED \(f.relativePath) → \(f.destination): \(f.reason)") }
                 exit(r.ok ? 0 : 2)
             default:

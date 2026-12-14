@@ -416,3 +416,22 @@ public class RulesTests
         Assert.Equal("3 days ago", Fmt.Ago(DateTimeOffset.Now.AddDays(-3).AddMinutes(-1)));
     }
 }
+
+public class SpeedMeterTests
+{
+    [Fact]
+    public void SlidingWindowAndTimeLeft()
+    {
+        var m = new SpeedMeter(5);
+        m.Add(0, 0);
+        Assert.Equal(0, m.BytesPerSecond);
+        for (var t = 1; t <= 10; t++) m.Add(100, t);
+        Assert.Equal(100, m.BytesPerSecond, 2);
+        for (var t = 11; t <= 20; t++) m.Add(400, t);
+        Assert.Equal(400, m.BytesPerSecond, 2);
+        var p = new CopyProgress(CopyPhase.Copying, 1000, 5000, 0, 1, "", 400);
+        Assert.Equal(10, p.SecondsLeft);
+        Assert.Equal("400 bytes/s · <1 min left", Fmt.Speed(400, 10));
+        Assert.Equal("2 h 5 min", Fmt.Duration(7500));
+    }
+}

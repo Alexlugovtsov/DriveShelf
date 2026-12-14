@@ -409,3 +409,19 @@ actor OrderBox {
         #expect(ShootDates.plan(days).count == 1)
     }
 }
+
+@Suite struct SpeedMeterTests {
+    @Test func slidingWindow() {
+        var m = SpeedMeter(window: 5)
+        m.add(0, at: 0)
+        #expect(m.bytesPerSecond == 0)
+        for t in 1...10 { m.add(100, at: Double(t)) }          // 100 B/s
+        #expect(abs(m.bytesPerSecond - 100) < 0.01)
+        for t in 11...20 { m.add(400, at: Double(t)) }         // speeds up: old samples drop out
+        #expect(abs(m.bytesPerSecond - 400) < 0.01)
+        var p = CopyProgress(phase: .copying, bytesDone: 1000, bytesTotal: 5000, filesDone: 0, filesTotal: 1, currentFile: "")
+        #expect(p.secondsLeft == nil)
+        p.bytesPerSecond = 400
+        #expect(p.secondsLeft == 10)
+    }
+}

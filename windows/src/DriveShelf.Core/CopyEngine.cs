@@ -14,9 +14,40 @@ public sealed record CopyItem(string FullPath, string Rel, long Size, DateTime? 
 
 public enum CopyPhase { Preparing, Copying, Verifying, Done }
 
-public sealed record CopyProgress(CopyPhase Phase, long BytesDone, long BytesTotal, int FilesDone, int FilesTotal, string CurrentFile)
+public sealed record CopyProgress(CopyPhase Phase, long BytesDone, long BytesTotal, int FilesDone, int FilesTotal, string CurrentFile,
+                                  double BytesPerSecond = 0)
 {
     public double Fraction => BytesTotal > 0 ? Math.Min(1, (double)BytesDone / BytesTotal) : 0;
+    /// Time left at the current speed; null until the speed is known.
+    public double? SecondsLeft => BytesPerSecond > 0 && Phase != CopyPhase.Done ? Math.Max(0, BytesTotal - BytesDone) / BytesPerSecond : null;
+}
+
+/// Speed over a sliding window. Feed it the bytes that really went through the disks
+/// (not files skipped as already copied), with the time they were counted.
+public sealed class SpeedMeter(double window = 5)
+{
+    readonly Queue<(double T, long Bytes)> samples = new();
+    (double T, long Bytes) last;
+    long total;
+
+    public void Add(long bytes, double t)
+    {
+        total += bytes;
+        last = (t, total);
+        samples.Enqueue(last);
+        while (samples.Count > 2 && t - samples.Peek().T > window) samples.Dequeue();
+    }
+
+    /// Bytes per second; 0 until at least half a second has been measured.
+    public double BytesPerSecond
+    {
+        get
+        {
+            if (samples.Count == 0) return 0;
+            var first = samples.Peek();
+            return last.T - first.T >= 0.5 ? (last.Bytes - first.Bytes) / (last.T - first.T) : 0;
+        }
+    }
 }
 
 public sealed record CopiedFile(string RelativePath, string Folder, long Size, string Hash, bool SkippedExisting);
@@ -116,12 +147,15 @@ public sealed class CopyEngine
         long bytesDone = 0; int filesDone = 0;
         var phase = CopyPhase.Copying; var current = "";
         var lastReport = TimeSpan.Zero;
+        var meter = new SpeedMeter();
+        meter.Add(0, 0);
+        void Moved(long n) { bytesDone += n; meter.Add(n, clock.Elapsed.TotalSeconds); }
         void Report(bool force = false)
         {
             if (progress == null) return;
             if (!force && clock.Elapsed - lastReport < TimeSpan.FromMilliseconds(200)) return;
             lastReport = clock.Elapsed;
-            progress.Report(new CopyProgress(phase, bytesDone, total * passes, filesDone, files.Count, current));
+            progress.Report(new CopyProgress(phase, bytesDone, total * passes, filesDone, files.Count, current, meter.BytesPerSecond));
         }
 
         foreach (var d in roots) Directory.CreateDirectory(d);
@@ -206,7 +240,7 @@ public sealed class CopyEngine
                     for (int i = 0; i < outs.Count; i++)
                         if (errors[i] != null) Fail(f.Dest, outs[i].final, "write: " + errors[i]);
                     off += n;
-                    bytesDone += n; Report();
+                    Moved(n); Report();
                     if (ct.IsCancellationRequested) break;
                 }
             }
@@ -250,7 +284,7 @@ public sealed class CopyEngine
                     current = c.RelativePath; Report();
                     try
                     {
-                        var got = HashFile(t, ChunkSize, n => { bytesDone += n; Report(); });
+                        var got = HashFile(t, ChunkSize, n => { Moved(n); Report(); });
                         if (got != c.Hash) Fail(c.RelativePath, t, $"checksum mismatch: {got} ≠ {c.Hash}");
                     }
                     catch (Exception e) { Fail(c.RelativePath, t, "verify: " + e.Message); }

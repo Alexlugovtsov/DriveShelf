@@ -44,9 +44,10 @@ try
         case "copy" when args.Length >= 3:
         {
             var progress = new Progress<CopyProgress>(p =>
-                Console.Error.Write($"\r{p.Phase.ToString().ToLowerInvariant()} {(int)(p.Fraction * 100)}% {p.FilesDone}/{p.FilesTotal}   "));
+                Console.Error.Write($"\r{p.Phase.ToString().ToLowerInvariant()} {(int)(p.Fraction * 100)}% {p.FilesDone}/{p.FilesTotal}" +
+                                    (Fmt.Speed(p.BytesPerSecond, p.SecondsLeft) is string sp ? $" {sp}" : "") + "   "));
             var r = await new CopyEngine().RunAsync(args[1], args.Skip(2).ToList(), progress);
-            Console.WriteLine($"\n{r.Files.Count} files, {Fmt.Bytes(r.Bytes)} in {(int)r.Seconds} s, manifest {r.ManifestName}");
+            Console.WriteLine($"\n{r.Files.Count} files, {Fmt.Bytes(r.Bytes)} in {(int)r.Seconds} s ({Fmt.Bytes(r.Seconds > 0 ? (long)(r.Bytes / r.Seconds) : 0)}/s), manifest {r.ManifestName}");
             foreach (var f in r.Failures) Console.WriteLine($"FAILED {f.RelativePath} → {f.Destination}: {f.Reason}");
             return r.Ok ? 0 : 2;
         }

@@ -47,6 +47,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(j.title).lineLimit(1)
                     if let f = j.fraction { ProgressView(value: f) }
+                    if let speed = j.speed { Text(speed).font(.caption).monospacedDigit() }
                     Text(j.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

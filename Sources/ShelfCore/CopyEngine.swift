@@ -8,7 +8,35 @@ public struct CopyProgress: Sendable {
     public var filesDone: Int
     public var filesTotal: Int
     public var currentFile: String
+    /// Bytes read or written per second over the last few seconds (0 until measured).
+    public var bytesPerSecond: Double = 0
+    /// Time left at the current speed; nil until the speed is known.
+    public var secondsLeft: Double? {
+        guard bytesPerSecond > 0, phase != .done else { return nil }
+        return Double(max(0, bytesTotal - bytesDone)) / bytesPerSecond
+    }
     public var fraction: Double { bytesTotal > 0 ? min(1, Double(bytesDone) / Double(bytesTotal)) : 0 }
+}
+
+/// Speed over a sliding window. Feed it the bytes that really went through the disks
+/// (not files skipped as already copied), with the time they were counted.
+public struct SpeedMeter: Sendable {
+    public var window: Double
+    private var samples: [(t: Double, bytes: Int64)] = []
+    private var total: Int64 = 0
+    public init(window: Double = 5) { self.window = window }
+
+    public mutating func add(_ bytes: Int64, at t: Double) {
+        total += bytes
+        samples.append((t, total))
+        while samples.count > 2, let first = samples.first, t - first.t > window { samples.removeFirst() }
+    }
+
+    /// Bytes per second; 0 until at least half a second has been measured.
+    public var bytesPerSecond: Double {
+        guard let a = samples.first, let b = samples.last, b.t - a.t >= 0.5 else { return 0 }
+        return Double(b.bytes - a.bytes) / (b.t - a.t)
+    }
 }
 
 public struct CopiedFile: Sendable, Hashable {
@@ -123,8 +151,14 @@ public struct CopyEngine: Sendable {
         let passes = verify ? Int64(1 + destinations.count) : 1   // one read + one read-back per destination
         var p = CopyProgress(phase: .copying, bytesDone: 0, bytesTotal: total * passes, filesDone: 0, filesTotal: files.count, currentFile: "")
         var lastReport = Date.distantPast
+        var meter = SpeedMeter()
+        meter.add(0, at: 0)
+        func moved(_ n: Int) { p.bytesDone += Int64(n); meter.add(Int64(n), at: Date().timeIntervalSince(start)) }
         func report(force: Bool = false) {
-            if force || Date().timeIntervalSince(lastReport) > 0.2 { progress?(p); lastReport = Date() }
+            if force || Date().timeIntervalSince(lastReport) > 0.2 {
+                p.bytesPerSecond = meter.bytesPerSecond
+                progress?(p); lastReport = Date()
+            }
         }
 
         for d in destinations { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
@@ -200,7 +234,7 @@ public struct CopyEngine: Sendable {
                     failedDest[f.dest, default: []].insert(o.final.path)
                 }
                 results.deallocate()
-                p.bytesDone += Int64(n); report()
+                moved(n); report()
                 if Task.isCancelled { break }
             }
             close(inFD)
@@ -247,7 +281,7 @@ public struct CopyEngine: Sendable {
                     if failedDest[c.relativePath]?.contains(t.path) ?? false { continue }
                     p.currentFile = c.relativePath; report()
                     do {
-                        let got = try Self.hashFile(t, chunk: chunkSize) { n in p.bytesDone += Int64(n) }
+                        let got = try Self.hashFile(t, chunk: chunkSize) { n in moved(n); report() }
                         if got != c.hash {
                             failures.append(CopyFailure(relativePath: c.relativePath, destination: t.path, reason: "checksum mismatch: \(got) ≠ \(c.hash)"))
                         }

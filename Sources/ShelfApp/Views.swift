@@ -624,7 +624,9 @@ struct JobRow: View {
                 Spacer()
                 switch job.state {
                 case .waiting: Text("Waiting").foregroundStyle(.secondary)
-                case .running: if let f = job.fraction { Text(f.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit() }
+                case .running:
+                    if let speed = job.speed { Text(speed).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+                    if let f = job.fraction { Text(f.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit() }
                 case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
                 case .cancelled: Text("Cancelled").foregroundStyle(.secondary)
