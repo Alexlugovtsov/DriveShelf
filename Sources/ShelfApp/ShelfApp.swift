@@ -31,7 +31,7 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let on = model.drives.filter(model.isConnected)
+        let on = model.drives.filter { model.isConnected($0) && !Volumes.isThisMac($0.id) }
         VStack(alignment: .leading, spacing: 10) {
             ForEach(on.filter(model.isStale)) { d in
                 VStack(alignment: .leading, spacing: 4) {

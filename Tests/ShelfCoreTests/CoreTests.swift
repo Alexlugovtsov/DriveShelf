@@ -425,3 +425,37 @@ actor OrderBox {
         #expect(p.secondsLeft == 10)
     }
 }
+
+@Suite struct ThisMacTests {
+    @Test func indexesOnlyListedFolders() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("ds-mac-\(UUID().uuidString)")
+        let fm = FileManager.default
+        for p in ["Movies/2026-12-14/a.mp4", "Movies/2026-12-14/photo/b.jpg", "Movies/other/c.mov", "Documents/secret.txt"] {
+            let u = home.appendingPathComponent(p)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 10).write(to: u)
+        }
+        let cat = try Catalog(url: home.appendingPathComponent(".cat.sqlite"))
+        let mac = VolumeInfo(id: Volumes.thisMacPrefix + "TEST", name: "This Mac", url: home)
+        #expect(mac.isThisMac)
+        try cat.addLocalFolders(driveID: mac.id, ["Movies/2026-12-14/photo", "Movies/2026-12-14", "Movies/2026-12-14/photo"])
+        #expect(try cat.localFolders(driveID: mac.id) == ["Movies/2026-12-14"])
+        try Indexer(catalog: cat).index(volume: mac)
+        #expect(try cat.search("*").map(\.path).sorted() == ["Movies/2026-12-14/a.mp4", "Movies/2026-12-14/photo/b.jpg"])
+        // A listed folder that is gone is dropped, and so are its files.
+        try fm.removeItem(at: home.appendingPathComponent("Movies/2026-12-14"))
+        try Indexer(catalog: cat).index(volume: mac)
+        #expect(try cat.localFolders(driveID: mac.id).isEmpty)
+        #expect(try cat.search("*").isEmpty)
+    }
+
+    @Test func topFoldersOfACopy() {
+        func item(_ folder: String, _ rel: String) -> CopyEngine.CopyItem {
+            var i = CopyEngine.CopyItem(url: URL(fileURLWithPath: "/x/" + rel), rel: rel, size: 1); i.folder = folder; return i
+        }
+        let card = [item("2026-12-10", "a.mp4"), item("2026-12-10/photo", "b.jpg"), item("2026-12-11-Athens", "c.mp4")]
+        #expect(CopyEngine.topFolders(of: card, under: "Movies") == ["Movies/2026-12-10", "Movies/2026-12-11-Athens"])
+        #expect(CopyEngine.topFolders(of: [item("", "Project/x.mov")], under: "") == ["Project"])
+        #expect(CopyEngine.topFolders(of: [item("", "loose.mov")], under: "Movies/In") == ["Movies/In"])
+    }
+}

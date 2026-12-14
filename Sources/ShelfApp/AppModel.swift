@@ -48,7 +48,9 @@ final class AppModel {
     let lock = ResourceLock()
 
     var drives: [Drive] = []
-    var connected: [String: VolumeInfo] = [:]   // drive id -> mounted volume
+    var connected: [String: VolumeInfo] = [:]   // drive id -> mounted volume (This Mac included)
+    private var thisMacIndexed = false
+    var thisMac: VolumeInfo? { connected.values.first(where: \.isThisMac) }
     var cards: [VolumeInfo] = []
     var selection: String?
     var sidebar: SidebarItem = .all
@@ -91,6 +93,7 @@ final class AppModel {
         case "browse": sidebar = .browse
         case "allFolders": sidebar = .allFolders
         case "project": if let p = projects.first { sidebar = .project(p.id) }
+        case "copy": newCopy(from: nil)
         default: break
         }
     }
@@ -107,6 +110,15 @@ final class AppModel {
                 if v.isCard { cards.append(v); continue }
                 map[v.id] = v
                 try? catalog.driveSeen(v)
+            }
+            // This Mac is always there; its copied-to folders are re-indexed once per launch.
+            if let mac = Volumes.thisMac() {
+                map[mac.id] = mac
+                try? catalog.driveSeen(mac)
+                if !self.thisMacIndexed, !((try? catalog.localFolders(driveID: mac.id)) ?? []).isEmpty {
+                    self.thisMacIndexed = true
+                    self.index(volume: mac)
+                }
             }
             self.connected = map
             self.cards = cards
@@ -135,6 +147,7 @@ final class AppModel {
     }
 
     func isStale(_ d: Drive) -> Bool {
+        if Volumes.isThisMac(d.id) { return false }   // re-indexed at every launch
         guard let t = d.lastIndexed else { return true }
         return Date().timeIntervalSince(t) > Double(staleDays) * 86400
     }
@@ -207,6 +220,7 @@ final class AppModel {
     }
 
     func eject(_ url: URL) {
+        if thisMac?.url == url { return }
         do { try NSWorkspace.shared.unmountAndEjectDevice(at: url) }
         catch { errorMessage = "Could not eject \(url.lastPathComponent): \(error.localizedDescription)" }
     }
@@ -216,6 +230,7 @@ final class AppModel {
     /// Unmounts only this volume: the disk stays attached and powered, other partitions stay mounted,
     /// and it can be mounted again from Disk Utility without replugging.
     func unmount(_ url: URL) {
+        if thisMac?.url == url { return }
         guard let session = DASessionCreate(kCFAllocatorDefault),
               let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL) else {
             errorMessage = "Could not unmount \(url.lastPathComponent)."; return
@@ -236,7 +251,7 @@ final class AppModel {
     func ejectAll(unmountOnly: Bool = false) {
         let busy = jobs.contains { $0.isActive }
         if busy { errorMessage = "Wait for running jobs to finish before ejecting."; return }
-        for u in connected.values.map(\.url) + cards.map(\.url) { unmountOnly ? unmount(u) : eject(u) }
+        for u in connected.values.filter({ !$0.isThisMac }).map(\.url) + cards.map(\.url) { unmountOnly ? unmount(u) : eject(u) }
     }
 
     /// Opens the copy screen inside the main window; the sidebar shows the card (or "Copy a Folder…") as selected.
@@ -386,6 +401,28 @@ final class AppModel {
 
     func driveName(_ id: String) -> String { drives.first { $0.id == id }?.name ?? "Unknown drive" }
 
+    // MARK: This Mac
+
+    /// Adds a folder from the home folder to This Mac's index and indexes it.
+    func addThisMacFolder() {
+        guard let mac = thisMac else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = true
+        panel.directoryURL = mac.url.appendingPathComponent("Movies"); panel.prompt = "Index"
+        guard panel.runModal() == .OK else { return }
+        let home = mac.url.standardizedFileURL.path
+        let rels = panel.urls.map(\.standardizedFileURL.path).filter { $0.hasPrefix(home + "/") }.map { String($0.dropFirst(home.count + 1)) }
+        if rels.count < panel.urls.count { errorMessage = "Only folders inside your home folder can be indexed on This Mac." }
+        try? catalog.addLocalFolders(driveID: mac.id, rels)
+        index(volume: mac)
+    }
+
+    func removeThisMacFolder(_ path: String) {
+        guard let mac = thisMac else { return }
+        try? catalog.removeLocalFolder(driveID: mac.id, path)
+        index(volume: mac)
+    }
+
     // MARK: Jobs
 
     private func run(_ job: Job, keys: Set<String>, _ work: @escaping @Sendable (Job) async throws -> String) {
@@ -476,7 +513,15 @@ final class AppModel {
                 throw CopyError(message: "\(report.failures.count) problem(s). \(first)")
             }
             await MainActor.run {
-                if r.indexAfter { for v in r.destinations { self.index(volume: v) } }
+                // Folders written on This Mac join its index.
+                if let mac = self.thisMac {
+                    let home = mac.url.standardizedFileURL.path
+                    for v in r.destinations where v.isThisMac {
+                        let base = String(v.url.standardizedFileURL.path.dropFirst(home.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        try? self.catalog.addLocalFolders(driveID: mac.id, CopyEngine.topFolders(of: r.items, under: base))
+                    }
+                }
+                if r.indexAfter { for v in r.destinations { self.index(volume: self.connected[v.id] ?? v) } }
                 if r.ejectSource, let s = r.sourceVolume { self.eject(s.url) }
             }
             let verified = r.verify ? "verified on \(roots.count) drive(s)" : "not verified"

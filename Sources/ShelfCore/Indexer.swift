@@ -22,24 +22,40 @@ public struct Indexer: Sendable {
     @discardableResult
     public func index(volume: VolumeInfo, progress: (@Sendable (IndexProgress) -> Void)? = nil) throws -> IndexProgress {
         try catalog.driveSeen(volume)
+        if volume.isThisMac {
+            // Only the folders DriveShelf copied to; folders that are gone are dropped from the list.
+            let fm = FileManager.default
+            var only: [String] = []
+            for f in try catalog.localFolders(driveID: volume.id) {
+                var dir: ObjCBool = false
+                if fm.fileExists(atPath: volume.url.appendingPathComponent(f).path, isDirectory: &dir), dir.boolValue { only.append(f) }
+                else { try catalog.removeLocalFolder(driveID: volume.id, f) }
+            }
+            return try index(driveID: volume.id, root: volume.url, only: only, progress: progress)
+        }
         return try index(driveID: volume.id, root: volume.url, progress: progress)
     }
 
+    /// Indexes the drive at `root`; with `only`, just those folders (relative to `root`), and the rest is dropped.
     @discardableResult
-    public func index(driveID: String, root: URL, progress: (@Sendable (IndexProgress) -> Void)? = nil) throws -> IndexProgress {
+    public func index(driveID: String, root: URL, only: [String]? = nil,
+                      progress: (@Sendable (IndexProgress) -> Void)? = nil) throws -> IndexProgress {
         let scan = catalog.nextScanNumber()
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .nameKey]
         let rootPath = root.standardizedFileURL.path
         let fm = FileManager.default
-        guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: keys,
-                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                         errorHandler: { _, _ in true }) else {
-            throw DatabaseError(description: "Cannot read \(rootPath)")
-        }
+        let starts = only.map { $0.map { root.appendingPathComponent($0) } } ?? [root]
         var batch: [Catalog.ScannedFile] = []
         var state = IndexProgress(files: 0, bytes: 0, currentPath: "")
         var lastReport = Date.distantPast
 
+        for start in starts {
+        guard let walker = fm.enumerator(at: start, includingPropertiesForKeys: keys,
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                                         errorHandler: { _, _ in true }) else {
+            if only != nil { continue }
+            throw DatabaseError(description: "Cannot read \(rootPath)")
+        }
         for case let url as URL in walker {
             try Task.checkCancellation()
             guard let v = try? url.resourceValues(forKeys: Set(keys)) else { continue }
@@ -62,6 +78,7 @@ public struct Indexer: Sendable {
             if let progress, Date().timeIntervalSince(lastReport) > 0.25 {
                 progress(state); lastReport = Date()
             }
+        }
         }
         if !batch.isEmpty { try catalog.upsertFiles(driveID: driveID, scan: scan, batch) }
         try catalog.finishScan(driveID: driveID, scan: scan)

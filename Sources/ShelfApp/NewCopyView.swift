@@ -13,6 +13,8 @@ struct NewCopyView: View {
     @AppStorage("verifyCopies") private var verify = true
     @AppStorage("indexAfterCopy") private var indexAfter = true
     @AppStorage("ejectSourceAfterCopy") private var ejectSource = true
+    /// Where copies to This Mac go, relative to the home folder.
+    @AppStorage("thisMacFolder") private var macFolder = "Movies"
 
     @State private var sourceURL: URL?
     @State private var sourceVolume: VolumeInfo?
@@ -56,9 +58,19 @@ struct NewCopyView: View {
     }
     /// Folders that will receive files, with photo/ and video/ shown when a day is split.
     private var folders: [String] { Array(Set(plan.map(\.folder))).sorted() }
+    /// Connected drives, then This Mac with its URL pointing at the chosen folder (~/Movies by default).
     private var destinations: [VolumeInfo] {
-        model.connected.values.filter { $0.url != sourceVolume?.url && !(sourceURL?.path.hasPrefix($0.url.path) ?? false) }
-            .sorted { $0.name < $1.name }
+        model.connected.values.map { v -> VolumeInfo in
+            guard v.isThisMac else { return v }
+            var m = v; m.url = v.url.appendingPathComponent(macFolder, isDirectory: true); return m
+        }
+        .filter { v in
+            guard let src = sourceURL?.standardizedFileURL.path else { return true }
+            let dst = v.url.standardizedFileURL.path
+            // No copying into the source, or the source into itself.
+            return v.url != sourceVolume?.url && !src.hasPrefix(dst + "/") && src != dst && !dst.hasPrefix(src + "/")
+        }
+        .sorted { ($0.isThisMac ? 1 : 0, $0.name) < ($1.isThisMac ? 1 : 0, $1.name) }
     }
     private var blocker: String? {
         if sourceURL == nil { return "Choose a card or folder" }
@@ -99,7 +111,14 @@ struct NewCopyView: View {
         }
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity)
-        .onAppear { if let c = model.copySource { pick(c.url, volume: c) } }
+        .onAppear {
+            if let c = model.copySource { pick(c.url, volume: c) }
+            else if let p = ProcessInfo.processInfo.environment["DRIVESHELF_COPY_SOURCE"] { pick(URL(fileURLWithPath: p), volume: nil) }
+        }
+        .onChange(of: destinations.map(\.id), initial: true) { _, ids in
+            // With no other drive connected, the Mac is the obvious destination.
+            if chosen.isEmpty, ids.count == 1, Volumes.isThisMac(ids[0]) { chosen = [ids[0]] }
+        }
     }
 
     // MARK: Sections
@@ -225,7 +244,15 @@ struct NewCopyView: View {
                 Toggle(isOn: Binding(get: { chosen.contains(v.id) },
                                      set: { if $0 { chosen.insert(v.id) } else { chosen.remove(v.id) } })) {
                     HStack {
-                        Text(v.name)
+                        if v.isThisMac {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(v.name)
+                                Text(macFolder.isEmpty ? "~" : "~/" + macFolder).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Button("Change…") { chooseMacFolder() }.controlSize(.small)
+                        } else {
+                            Text(v.name)
+                        }
                         Spacer()
                         fitLabel(v)
                     }
@@ -339,6 +366,19 @@ struct NewCopyView: View {
                 await MainActor.run { if sourceURL == url { entries = snapshot } }
             }
         }
+    }
+
+    private func chooseMacFolder() {
+        guard let home = model.thisMac?.url.standardizedFileURL else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.directoryURL = home.appendingPathComponent(macFolder); panel.prompt = "Copy Here"
+        guard panel.runModal() == .OK, let u = panel.url?.standardizedFileURL else { return }
+        if u.path == home.path { macFolder = ""; return }
+        guard u.path.hasPrefix(home.path + "/") else {
+            model.errorMessage = "Choose a folder inside your home folder."; return
+        }
+        macFolder = String(u.path.dropFirst(home.path.count + 1))
     }
 
     private func chooseFolder() {

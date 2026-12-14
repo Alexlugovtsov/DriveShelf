@@ -82,6 +82,16 @@ public struct CopyEngine: Sendable {
     }
 
     /// One file to copy: `rel` is its path inside the source, `folder` the folder it goes to in each destination.
+    /// The top folders a copy creates under `base` (a path relative to the drive root), e.g. "Movies/2026-12-14".
+    public static func topFolders(of items: [CopyItem], under base: String) -> [String] {
+        let b = base.split(separator: "/").joined(separator: "/")
+        let tops = Set(items.compactMap { $0.dest.split(separator: "/").dropLast().first.map(String.init) })
+        let out = tops.map { b.isEmpty ? $0 : b + "/" + $0 }
+        // A file straight in the base folder: index the base folder itself.
+        if items.contains(where: { !$0.dest.contains("/") }) && !b.isEmpty { return [b] }
+        return out.sorted()
+    }
+
     public struct CopyItem: Sendable, Hashable {
         public var url: URL
         public var rel: String

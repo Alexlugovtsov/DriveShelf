@@ -320,10 +320,12 @@ struct DriveMenu: View {
             .help("Copy or move folders from this drive to other drives, with verification")
         Button("Update Index") { model.index(drive) }.disabled(!on)
         Button("Show in Finder") { model.reveal(drive) }.disabled(!on)
+        if !Volumes.isThisMac(drive.id) {
         Button("Eject") { model.eject(drive) }.disabled(!on)
             .help("Unmount every volume on this disk and power it down, ready to unplug")
         Button("Unmount") { model.unmount(drive) }.disabled(!on)
             .help("Unmount only this volume; the disk stays attached")
+        }
         AddToProjectMenu(targets: [ProjectTarget(driveID: drive.id, path: "", isFolder: true)])
         Divider()
         Menu("Label Color") {
@@ -535,14 +537,17 @@ struct DriveInfoView: View {
                 HStack {
                     Button("Update Index") { model.index(drive) }.disabled(!on)
                     Button("Show in Finder") { model.reveal(drive) }.disabled(!on)
+                    if !Volumes.isThisMac(drive.id) {
                     Menu("Eject") {
                         Button("Eject Disk") { model.eject(drive) }
                         Button("Unmount Volume Only") { model.unmount(drive) }
                     } primaryAction: { model.eject(drive) }
                     .fixedSize()
                     .disabled(!on)
+                    }
                 }
             }
+            if Volumes.isThisMac(drive.id) { ThisMacFoldersSection(driveID: drive.id) }
         }
         .formStyle(.grouped)
         .task(id: drive.lastIndexed) {
@@ -696,4 +701,32 @@ struct DuplicatesView: View {
 
 extension Catalog.DuplicateGroup {
     var driveCount: Int { driveIDs.count }
+}
+
+/// This Mac is not indexed whole: only the folders DriveShelf copied to, plus any added here.
+struct ThisMacFoldersSection: View {
+    @Environment(AppModel.self) private var model
+    let driveID: String
+    @State private var folders: [String] = []
+
+    var body: some View {
+        Section {
+            if folders.isEmpty { Text("None yet. Folders you copy to on this Mac appear here.").foregroundStyle(.secondary) }
+            ForEach(folders, id: \.self) { f in
+                HStack {
+                    Image(systemName: "folder")
+                    Text("~/" + f).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button { model.removeThisMacFolder(f); reload() } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).help("Stop indexing this folder; nothing is deleted")
+                }
+            }
+            Button("Add Folder…") { model.addThisMacFolder(); reload() }
+        } header: { Text("Indexed Folders") } footer: {
+            Text("The Mac's own disk is not indexed whole, only these folders.")
+        }
+        .task(id: model.drives) { reload() }
+    }
+
+    private func reload() { folders = (try? model.catalog.localFolders(driveID: driveID)) ?? [] }
 }

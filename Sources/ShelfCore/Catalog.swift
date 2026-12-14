@@ -49,6 +49,8 @@ public final class Catalog: Sendable {
           id integer primary key, project_id integer not null references projects(id) on delete cascade,
           drive_id text not null, path text not null, is_folder integer not null default 1, added text,
           unique(project_id, drive_id, path));
+        create table if not exists local_folders(
+          drive_id text not null, path text not null, added text, primary key(drive_id, path));
         update drives set serial=null where serial is not null and trim(serial, '0 -_.F')='';
         """)
         try migrateProjects()
@@ -102,6 +104,36 @@ public final class Catalog: Sendable {
 
     public func forget(driveID: String) throws {
         try db.execute("delete from drives where id=?", [.text(driveID)])
+    }
+
+    // MARK: Folders indexed on This Mac
+
+    /// Folders (relative to the home folder) indexed on This Mac.
+    public func localFolders(driveID: String) throws -> [String] {
+        try db.query("select path from local_folders where drive_id=? order by path", [.text(driveID)]).compactMap { $0.text("path") }
+    }
+
+    /// Adds folders to index on This Mac. A folder inside one already listed is not added again;
+    /// a folder that holds listed ones replaces them.
+    public func addLocalFolders(driveID: String, _ paths: [String], at now: Date = Date()) throws {
+        try db.transaction {
+            var have = try localFolders(driveID: driveID)
+            for raw in paths {
+                let p = raw.split(separator: "/").joined(separator: "/")
+                if p.isEmpty || have.contains(where: { p == $0 || p.hasPrefix($0 + "/") }) { continue }
+                for inner in have where inner.hasPrefix(p + "/") {
+                    try db.execute("delete from local_folders where drive_id=? and path=?", [.text(driveID), .text(inner)])
+                }
+                have.removeAll { $0.hasPrefix(p + "/") }
+                try db.execute("insert or ignore into local_folders(drive_id,path,added) values(?,?,?)",
+                               [.text(driveID), .text(p), SQLValue(ISO.string(now))])
+                have.append(p)
+            }
+        }
+    }
+
+    public func removeLocalFolder(driveID: String, _ path: String) throws {
+        try db.execute("delete from local_folders where drive_id=? and path=?", [.text(driveID), .text(path)])
     }
 
     // MARK: Files

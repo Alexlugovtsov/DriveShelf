@@ -29,7 +29,28 @@ public struct VolumeInfo: Sendable, Hashable, Identifiable {
     }
 }
 
+extension VolumeInfo {
+    /// The Mac's own disk, shown as "This Mac". Only folders DriveShelf copied to (or the user added) are indexed.
+    public var isThisMac: Bool { Volumes.isThisMac(id) }
+}
+
 public enum Volumes {
+    public static let thisMacPrefix = "mac-"
+    public static func isThisMac(_ driveID: String) -> Bool { driveID.hasPrefix(thisMacPrefix) }
+
+    /// The internal disk as a shelf drive. Its root is the home folder, so paths read "Movies/2026-12-14".
+    public static func thisMac(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> VolumeInfo? {
+        let keys: Set<URLResourceKey> = [.volumeUUIDStringKey, .volumeTotalCapacityKey,
+                                         .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+                                         .volumeLocalizedFormatDescriptionKey]
+        guard let v = try? home.resourceValues(forKeys: keys), let uuid = v.volumeUUIDString else { return nil }
+        let free = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
+        return VolumeInfo(id: thisMacPrefix + uuid, name: "This Mac", url: home,
+                          model: Host.current().localizedName, medium: .ssd, bus: "Internal",
+                          filesystem: v.volumeLocalizedFormatDescription,
+                          capacity: Int64(v.volumeTotalCapacity ?? 0), free: free)
+    }
+
     private static let keys: [URLResourceKey] = [
         .volumeUUIDStringKey, .volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey,
         .volumeIsInternalKey, .volumeIsLocalKey, .volumeIsRootFileSystemKey, .volumeIsBrowsableKey,
