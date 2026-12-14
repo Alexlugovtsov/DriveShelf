@@ -187,7 +187,7 @@ public sealed class AppModel
     public VolumeInfo? Volume(string id) => Connected.GetValueOrDefault(id) ?? Cards.FirstOrDefault(c => c.Id == id);
     public UnmountedVolume? UnmountedOf(string id) => Unmounted.FirstOrDefault(u => u.Id == id);
 
-    public bool IsStale(Drive d) => !Volumes.IsThisComputer(d.Id) && d.LastIndexed is not { } t || (DateTimeOffset.Now - t).TotalDays > StaleDays;
+    public bool IsStale(Drive d) => !Volumes.IsThisComputer(d.Id) && (d.LastIndexed is not { } t || (DateTimeOffset.Now - t).TotalDays > StaleDays);
     public bool NeedsAttention(Drive d) => d.Health != DriveHealth.Ok || d.Fill > 0.95;
 
     /// Inserted cards shown on the shelf; they are sources and never stored in the catalog.
