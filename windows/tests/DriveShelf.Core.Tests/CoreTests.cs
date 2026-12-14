@@ -435,3 +435,39 @@ public class SpeedMeterTests
         Assert.Equal("2 h 5 min", Fmt.Duration(7500));
     }
 }
+
+public class ThisComputerTests
+{
+    [Fact]
+    public void IndexesOnlyListedFolders()
+    {
+        var home = Tmp.Dir();
+        foreach (var p in new[] { "Videos/2026-12-14/a.mp4", "Videos/2026-12-14/photo/b.jpg", "Videos/other/c.mov", "Documents/secret.txt" })
+        {
+            var full = Path.Combine(home, p);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, new byte[10]);
+        }
+        using var cat = new Catalog(Path.Combine(home, "cat.sqlite"));
+        var pc = Volumes.ThisComputer(home)!;
+        Assert.True(pc.IsThisComputer);
+        cat.AddLocalFolders(pc.Id, ["Videos/2026-12-14/photo", "Videos\\2026-12-14", "Videos/2026-12-14/photo"]);
+        Assert.Equal(["Videos/2026-12-14"], cat.LocalFolders(pc.Id));
+        new Indexer(cat).Index(pc);
+        Assert.Equal(["Videos/2026-12-14/a.mp4", "Videos/2026-12-14/photo/b.jpg"], cat.Search("*").Select(f => f.Path).Order().ToList());
+        Directory.Delete(Path.Combine(home, "Videos", "2026-12-14"), true);
+        new Indexer(cat).Index(pc);
+        Assert.Empty(cat.LocalFolders(pc.Id));
+        Assert.Empty(cat.Search("*"));
+    }
+
+    [Fact]
+    public void TopFoldersOfACopy()
+    {
+        CopyItem Item(string folder, string rel) => new("/x/" + rel, rel, 1, null, null) { Folder = folder };
+        Assert.Equal(["Videos/2026-12-10", "Videos/2026-12-11-Athens"],
+            CopyPlan.TopFolders([Item("2026-12-10", "a.mp4"), Item("2026-12-10/photo", "b.jpg"), Item("2026-12-11-Athens", "c.mp4")], "Videos"));
+        Assert.Equal(["Project"], CopyPlan.TopFolders([Item("", "Project/x.mov")], ""));
+        Assert.Equal(["Videos/In"], CopyPlan.TopFolders([Item("", "loose.mov")], "Videos\\In"));
+    }
+}

@@ -78,6 +78,8 @@ public sealed record VolumeInfo
     public int? DiskNumber { get; init; }
     /// Camera card: a source, never a shelf drive.
     public bool IsCard { get; init; }
+    /// The computer's own disk ("This PC"): only folders DriveShelf copied to are indexed.
+    public bool IsThisComputer => Volumes.IsThisComputer(Id);
 }
 
 /// A volume without a drive letter (unmounted by DriveShelf or by hand) that can be mounted again.

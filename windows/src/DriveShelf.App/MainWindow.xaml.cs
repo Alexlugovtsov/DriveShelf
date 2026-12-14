@@ -50,6 +50,15 @@ public sealed partial class MainWindow : Window
             var file = await picker.PickSingleFileAsync();
             return file?.Path;
         };
+        model.PickFolder = async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary;
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            return folder?.Path;
+        };
         model.Prompt = async (title, initial, action) =>
         {
             var box = new TextBox { Text = initial, PlaceholderText = "Name" };

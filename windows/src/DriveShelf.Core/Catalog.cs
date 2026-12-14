@@ -58,6 +58,8 @@ public sealed partial class Catalog : IDisposable
           id integer primary key, project_id integer not null references projects(id) on delete cascade,
           drive_id text not null, path text not null, is_folder integer not null default 1, added text,
           unique(project_id, drive_id, path));
+        create table if not exists local_folders(
+          drive_id text not null, path text not null, added text, primary key(drive_id, path));
         update drives set serial=null where serial is not null and trim(serial, '0 -_.F')='';
         """);
         MigrateProjects();
@@ -96,6 +98,34 @@ public sealed partial class Catalog : IDisposable
 
     static string? Text(SqliteDataReader r, string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? null : r.GetString(i); }
     static long Int(SqliteDataReader r, string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0 : r.GetInt64(i); }
+
+    // MARK: folders indexed on This PC
+
+    /// Folders (relative to the profile folder, with /) indexed on This PC.
+    public List<string> LocalFolders(string driveId) =>
+        Query("select path from local_folders where drive_id=$1 order by path", r => r.GetString(0), driveId);
+
+    /// Adds folders to index on This PC. A folder inside one already listed is not added again;
+    /// a folder that holds listed ones replaces them.
+    public void AddLocalFolders(string driveId, IEnumerable<string> paths, DateTimeOffset? now = null)
+    {
+        var have = LocalFolders(driveId);
+        foreach (var raw in paths)
+        {
+            var p = string.Join('/', raw.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
+            if (p.Length == 0 || have.Any(h => p.Equals(h, StringComparison.OrdinalIgnoreCase) || p.StartsWith(h + "/", StringComparison.OrdinalIgnoreCase))) continue;
+            foreach (var inner in have.Where(h => h.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                Exec("delete from local_folders where drive_id=$1 and path=$2", driveId, inner);
+                have.Remove(inner);
+            }
+            Exec("insert or ignore into local_folders(drive_id,path,added) values($1,$2,$3)", driveId, p, Iso.Format(now ?? DateTimeOffset.Now));
+            have.Add(p);
+        }
+    }
+
+    public void RemoveLocalFolder(string driveId, string path) =>
+        Exec("delete from local_folders where drive_id=$1 and path=$2", driveId, path);
 
     // MARK: drives
 

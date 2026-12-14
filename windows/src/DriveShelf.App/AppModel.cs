@@ -24,6 +24,8 @@ public sealed class Settings
     public bool Verify { get; set; } = true;
     public bool IndexAfter { get; set; } = true;
     public bool EjectSource { get; set; } = true;
+    /// Where copies to This PC go, relative to the profile folder ("Videos" by default).
+    public string ThisComputerFolder { get; set; } = "Videos";
     public string InspectorTab { get; set; } = "folders";
 
     static string FilePath => Path.Combine(Path.GetDirectoryName(Catalog.DefaultPath)!, "settings.json");
@@ -135,6 +137,13 @@ public sealed class AppModel
             map[v.Id] = v;
             try { Catalog.DriveSeen(v); } catch (Exception e) { ShowError(e.Message); }
         }
+        // This PC is always there; its copied-to folders are re-indexed once per launch.
+        if (Volumes.ThisComputer() is { } pc)
+        {
+            map[pc.Id] = pc;
+            try { Catalog.DriveSeen(pc); } catch (Exception e) { ShowError(e.Message); }
+            if (!thisComputerIndexed && Catalog.LocalFolders(pc.Id).Count > 0) { thisComputerIndexed = true; Index(pc); }
+        }
         Connected = map;
         Cards = cards;
         Unmounted = unmounted;
@@ -153,12 +162,32 @@ public sealed class AppModel
         Changed?.Invoke();
     }
 
+    bool thisComputerIndexed;
+    public VolumeInfo? ThisComputer => Connected.Values.FirstOrDefault(v => v.IsThisComputer);
+
+    /// Adds a folder from the profile folder to This PC's index and indexes it.
+    public void AddThisComputerFolder(string full)
+    {
+        if (ThisComputer is not { } pc) return;
+        var rel = Path.GetRelativePath(pc.Root, full);
+        if (rel.StartsWith("..") || Path.IsPathRooted(rel)) { ShowError("Only folders inside your user folder can be indexed on This PC."); return; }
+        Catalog.AddLocalFolders(pc.Id, [rel]);
+        Index(pc);
+    }
+
+    public void RemoveThisComputerFolder(string path)
+    {
+        if (ThisComputer is not { } pc) return;
+        Catalog.RemoveLocalFolder(pc.Id, path);
+        Index(pc);
+    }
+
     public bool IsCard(string id) => Cards.Any(c => c.Id == id);
     public bool IsConnected(Drive d) => Connected.ContainsKey(d.Id) || IsCard(d.Id);
     public VolumeInfo? Volume(string id) => Connected.GetValueOrDefault(id) ?? Cards.FirstOrDefault(c => c.Id == id);
     public UnmountedVolume? UnmountedOf(string id) => Unmounted.FirstOrDefault(u => u.Id == id);
 
-    public bool IsStale(Drive d) => d.LastIndexed is not { } t || (DateTimeOffset.Now - t).TotalDays > StaleDays;
+    public bool IsStale(Drive d) => !Volumes.IsThisComputer(d.Id) && d.LastIndexed is not { } t || (DateTimeOffset.Now - t).TotalDays > StaleDays;
     public bool NeedsAttention(Drive d) => d.Health != DriveHealth.Ok || d.Fill > 0.95;
 
     /// Inserted cards shown on the shelf; they are sources and never stored in the catalog.
@@ -242,6 +271,7 @@ public sealed class AppModel
 
     public async Task Eject(VolumeInfo v)
     {
+        if (v.IsThisComputer) return;
         if (Jobs.Any(j => j.IsActive && j.Title.Contains(v.Name))) { ShowError($"Wait for the jobs on {v.Name} to finish."); return; }
         var err = await Task.Run(() => Volumes.Eject(v));
         if (err != null) ShowError($"Could not eject {v.Name}: {err}");
@@ -250,7 +280,7 @@ public sealed class AppModel
 
     public async void Unmount(Drive d)
     {
-        if (Volume(d.Id) is not { } v) return;
+        if (Volume(d.Id) is not { } v || v.IsThisComputer) return;
         var err = await Task.Run(() => Volumes.Unmount(v));
         if (err != null) ShowError($"Could not unmount {v.Name}: {err}");
         await RefreshAsync();
@@ -267,7 +297,7 @@ public sealed class AppModel
     public async void EjectAll(bool unmountOnly = false)
     {
         if (Jobs.Any(j => j.IsActive)) { ShowError("Wait for running jobs to finish before ejecting."); return; }
-        foreach (var v in Connected.Values.Concat(Cards).ToList())
+        foreach (var v in Connected.Values.Where(v => !v.IsThisComputer).Concat(Cards).ToList())
         {
             var err = await Task.Run(() => unmountOnly ? Volumes.Unmount(v) : Volumes.Eject(v));
             if (err != null) ShowError($"{v.Name}: {err}");
@@ -374,6 +404,8 @@ public sealed class AppModel
 
     /// Opens a file picker; set by the window. Returns a full path or null.
     public Func<Task<string?>>? PickFile { get; set; }
+    /// Opens a folder picker; set by the window. Returns a full path or null.
+    public Func<Task<string?>>? PickFolder { get; set; }
 
     /// Picks the final file; it has to be on a drive DriveShelf knows.
     public async void ChooseFinal(Project p)
@@ -521,7 +553,11 @@ public sealed class AppModel
             }
             OnUi(async () =>
             {
-                if (r.IndexAfter) foreach (var v in r.Destinations) Index(v);
+                // Folders written on This PC join its index.
+                if (ThisComputer is { } pc)
+                    foreach (var v in r.Destinations.Where(v => v.IsThisComputer))
+                        Catalog.AddLocalFolders(pc.Id, CopyPlan.TopFolders(r.Items, Path.GetRelativePath(pc.Root, v.Root) is var b && b != "." ? b : ""));
+                if (r.IndexAfter) foreach (var v in r.Destinations) Index(Connected.GetValueOrDefault(v.Id) ?? v);
                 if (r.EjectSource && r.SourceVolume != null) await Eject(r.SourceVolume);
             });
             var verified = r.Verify ? $"verified on {roots.Count} drive(s)" : "not verified";

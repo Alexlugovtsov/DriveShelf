@@ -81,9 +81,22 @@ sealed class CopyView
 
     string CleanInto => string.Join("/", intoBox.Text.Split('/', '\\').Select(p => p.Trim()).Where(p => p.Length > 0 && p != ".." && p != "."));
 
+    /// Connected drives, then This PC with its root pointing at the chosen folder (Videos by default).
     List<VolumeInfo> Destinations => model.Connected.Values
-        .Where(v => v.Root != sourceVolume?.Root && !(sourcePath?.StartsWith(v.Root, StringComparison.OrdinalIgnoreCase) ?? false))
-        .OrderBy(v => v.Name, Comparer<string>.Create(AppModel.NaturalCompare)).ToList();
+        .Select(v => v.IsThisComputer ? v with { Root = Path.Combine(v.Root, s.ThisComputerFolder.Replace('/', Path.DirectorySeparatorChar)) } : v)
+        .Where(v => v.Root != sourceVolume?.Root && !Inside(sourcePath, v.Root) && !Inside(v.Root, sourcePath))
+        .OrderBy(v => v.IsThisComputer ? 1 : 0).ThenBy(v => v.Name, Comparer<string>.Create(AppModel.NaturalCompare)).ToList();
+
+    /// True when `path` is `folder` or inside it.
+    static bool Inside(string? path, string? folder)
+    {
+        if (path == null || folder == null) return false;
+        var f = folder.TrimEnd('\\', '/');
+        return path.Equals(f, StringComparison.OrdinalIgnoreCase) || path.StartsWith(f + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith(f + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    bool autoPickedThisComputer;
 
     List<CopyItem> Plan => ShootDates.Plan(PickedDays, s.Filter, s.Flat, s.PerDay, s.VideoSubfolder, dateBox.Text, projectBox.Text, SourceName);
 
@@ -155,6 +168,22 @@ sealed class CopyView
                 window.DispatcherQueue.TryEnqueue(() => { if (sourcePath == root) { e.Bytes = b; e.Files = f; Rebuild(); } });
             }
         });
+    }
+
+    async void ChooseThisComputerFolder()
+    {
+        if (model.ThisComputer is not { } pc) return;
+        var picker = new Windows.Storage.Pickers.FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary;
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window.Hwnd);
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder == null) return;
+        var rel = Path.GetRelativePath(pc.Root, folder.Path);
+        if (rel.StartsWith("..") || Path.IsPathRooted(rel)) { model.ShowError("Choose a folder inside your user folder."); return; }
+        s.ThisComputerFolder = rel == "." ? "" : rel.Replace('\\', '/');
+        s.Save();
+        Rebuild();
     }
 
     async void ChooseFolder()
@@ -311,11 +340,27 @@ sealed class CopyView
         var p = new StackPanel { Spacing = 6 };
         var dests = Destinations;
         if (dests.Count == 0) p.Children.Add(Ui.Text("Connect a drive to copy to.", 13, secondary: true));
+        // With no other drive connected, the computer is the obvious destination (once, so it can be unticked).
+        if (!autoPickedThisComputer && chosen.Count == 0 && dests.Count == 1 && dests[0].IsThisComputer)
+        {
+            chosen.Add(dests[0].Id); autoPickedThisComputer = true;
+        }
         foreach (var v in dests)
         {
             var fit = Ui.Text("", 13);
             fitLabels[v.Id] = fit;
-            p.Children.Add(Tick(Ui.Row(Ui.Text(v.Name, 14), fit), chosen.Contains(v.Id),
+            UIElement name = Ui.Text(v.Name, 14);
+            if (v.IsThisComputer)
+            {
+                var label = new StackPanel { Spacing = 1 };
+                label.Children.Add(Ui.Text(v.Name, 14));
+                label.Children.Add(Ui.Text(v.Root, 12, secondary: true));
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                row.Children.Add(label);
+                row.Children.Add(Ui.Link("Change…", ChooseThisComputerFolder));
+                name = row;
+            }
+            p.Children.Add(Tick(Ui.Row(name, fit), chosen.Contains(v.Id),
                 on => { if (on) chosen.Add(v.Id); else chosen.Remove(v.Id); UpdateLight(); }));
         }
         return Ui.Section("Destinations", p);

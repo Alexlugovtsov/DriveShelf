@@ -111,6 +111,27 @@ public static class Volumes
         return list;
     }
 
+    public const string ThisComputerPrefix = "pc-";
+    public static bool IsThisComputer(string driveId) => driveId.StartsWith(ThisComputerPrefix, StringComparison.Ordinal);
+
+    /// The computer's own disk as a shelf drive. Its root is the user's profile folder, so paths read "Videos/2026-12-14".
+    public static VolumeInfo? ThisComputer(string? home = null)
+    {
+        home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrEmpty(home) || !Directory.Exists(home)) return null;
+        var drive = Path.GetPathRoot(home);
+        string? guid = null;
+        if (OperatingSystem.IsWindows() && drive != null) { try { guid = VolumeGuid(drive); } catch { } }
+        long cap = 0, free = 0; string? fs = null;
+        try { var d = new DriveInfo(drive ?? home); cap = d.TotalSize; free = d.AvailableFreeSpace; fs = d.DriveFormat; } catch { }
+        return new VolumeInfo
+        {
+            Id = ThisComputerPrefix + (guid ?? "local"), Name = "This PC", Root = home,
+            Model = Environment.MachineName, Medium = DriveMedium.Ssd, Bus = "Internal",
+            Filesystem = fs, Capacity = cap, Free = free,
+        };
+    }
+
     public static string? VolumeGuid(string root)
     {
         var sb = new StringBuilder(64);

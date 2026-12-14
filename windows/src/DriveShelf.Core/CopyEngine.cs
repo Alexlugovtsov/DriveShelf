@@ -12,6 +12,20 @@ public sealed record CopyItem(string FullPath, string Rel, long Size, DateTime? 
     public string Dest => Folder.Length == 0 ? Rel : Folder + "/" + Rel;
 }
 
+public static class CopyPlan
+{
+    /// The top folders a copy creates under `baseFolder` (relative to the drive root), e.g. "Videos/2026-12-14".
+    public static List<string> TopFolders(IEnumerable<CopyItem> items, string baseFolder)
+    {
+        var b = string.Join('/', baseFolder.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
+        var list = items.ToList();
+        // A file straight in the base folder: index the base folder itself.
+        if (b.Length > 0 && list.Any(i => !i.Dest.Contains('/'))) return [b];
+        return list.Select(i => i.Dest.Split('/')).Where(p => p.Length > 1).Select(p => p[0]).Distinct()
+                   .Select(t => b.Length == 0 ? t : b + "/" + t).Order(StringComparer.Ordinal).ToList();
+    }
+}
+
 public enum CopyPhase { Preparing, Copying, Verifying, Done }
 
 public sealed record CopyProgress(CopyPhase Phase, long BytesDone, long BytesTotal, int FilesDone, int FilesTotal, string CurrentFile,

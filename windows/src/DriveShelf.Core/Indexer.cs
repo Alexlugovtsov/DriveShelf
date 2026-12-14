@@ -20,7 +20,16 @@ public sealed class Indexer(Catalog catalog)
         int files = 0; long bytes = 0;
         var root = v.Root;
         var stack = new Stack<string>();
-        stack.Push(root);
+        if (v.IsThisComputer)
+        {
+            // Only the folders DriveShelf copied to; folders that are gone are dropped from the list.
+            foreach (var f in catalog.LocalFolders(v.Id))
+            {
+                var full = Path.Combine(root, f.Replace('/', Path.DirectorySeparatorChar));
+                if (Directory.Exists(full)) stack.Push(full); else catalog.RemoveLocalFolder(v.Id, f);
+            }
+        }
+        else stack.Push(root);
         var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
         while (stack.Count > 0)
         {

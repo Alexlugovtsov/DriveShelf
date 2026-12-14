@@ -111,10 +111,12 @@ static class InspectorView
         ejectMenu.Items.Add(Ui.Item("Unmount Volume Only", () => model.Unmount(d)));
         eject.Flyout = ejectMenu;
         eject.Click += (_, _) => model.Eject(d);
-        row.Children.Add(index); row.Children.Add(open); row.Children.Add(eject);
+        row.Children.Add(index); row.Children.Add(open);
+        if (!Volumes.IsThisComputer(d.Id)) row.Children.Add(eject);
         if (model.UnmountedOf(d.Id) != null) row.Children.Add(Ui.Button("Mount", () => model.Mount(d)));
         actions.Children.Add(row);
         p.Children.Add(actions);
+        if (Volumes.IsThisComputer(d.Id)) p.Children.Add(ThisComputerFolders(model, d));
 
         var details = new StackPanel { Spacing = 6 };
         void Add(string k, string? v) { if (!string.IsNullOrEmpty(v)) details.Children.Add(Ui.Pair(k, v)); }
@@ -170,6 +172,22 @@ static class InspectorView
         row.Children.Add(Ui.Button("Unmount", () => model.Unmount(d)));
         p.Children.Add(row);
         return p;
+    }
+
+    /// This PC is not indexed whole: only the folders DriveShelf copied to, plus any added here.
+    static UIElement ThisComputerFolders(AppModel model, Drive d)
+    {
+        var list = new StackPanel { Spacing = 4 };
+        var folders = model.Catalog.LocalFolders(d.Id);
+        if (folders.Count == 0) list.Children.Add(Ui.Text("None yet. Folders you copy to on this PC appear here.", 12, secondary: true, wrap: true));
+        foreach (var f in folders)
+            list.Children.Add(Ui.Row(Ui.Text(f, 13), Ui.Link("Remove", () => model.RemoveThisComputerFolder(f))));
+        list.Children.Add(Ui.Link("Add Folder…", async () =>
+        {
+            if (model.PickFolder != null && await model.PickFolder() is { } path) model.AddThisComputerFolder(path);
+        }));
+        list.Children.Add(Ui.Text("The computer's own disk is not indexed whole, only these folders. Remove stops indexing; nothing is deleted.", 12, secondary: true, wrap: true));
+        return Ui.Section("Indexed Folders", list);
     }
 }
 
